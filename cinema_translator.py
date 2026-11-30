@@ -376,6 +376,7 @@ _VI_POST_TERM_FIXES: list[tuple[str, str]] = [
     (r"\bcơ\s+thể\s+dựa\s+trên\s+carbon\b", "cơ thể phàm trần"),
     (r"\bchất\s+lỏng\s+di\s+truyền\s+gần\s+như\s+năng\s+lượng\s+cao\b", "dung dịch gen siêu năng lượng tinh khiết"),
     (r"\bquái\s+vật\s+ngoài\s+hành\s+tinh\b", "dị thú ngoài hành tinh"),
+    (r"^\s*Ạ,\s*", "À, "),
 ]
 
 _HARD_MODERN_ERA_MARKERS_RE = re.compile(
@@ -1527,7 +1528,7 @@ def translate_cinema_lines_with_roles(
                     if (
                         cand_txt
                         and not cjk_leak_re.search(cand_txt)
-                        and len(cand_txt) <= max(int(anc_len * 2.4), anc_len + 65)
+                        and len(cand_txt) <= max(int(anc_len * 3.2), anc_len + 120)
                     ):
                         p_map[k_i] = cand_txt
                 return p_map
