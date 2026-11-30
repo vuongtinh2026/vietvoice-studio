@@ -838,7 +838,8 @@ def _run_cloud_llm_prompt(
                     err_body = he.read().decode("utf-8", errors="ignore")[:420]
                     last_err = f"HTTP {he.code}: {err_body}"
                     if he.code not in (401, 403):
-                        only_auth_errors = False
+                        if not (he.code == 400 and re.search(r"api[_ ]?key[_ ]?(?:invalid|not valid|expired)|permission_denied", err_body, re.IGNORECASE)):
+                            only_auth_errors = False
                     if he.code in (429, 500, 502, 503, 504):
                         if retry_i < 2:
                             wait_s = 2.5 * (retry_i + 1)
@@ -1395,6 +1396,7 @@ def translate_cinema_lines_with_roles(
                         isinstance(cached_q, dict)
                         and isinstance(cached_q.get("texts"), list)
                         and len(cached_q["texts"]) == len(b_srcs)
+                        and all(isinstance(x, str) and x.strip() for x in cached_q["texts"])
                     ):
                         for k in range(len(b_srcs)):
                             t_v = cached_q["texts"][k]

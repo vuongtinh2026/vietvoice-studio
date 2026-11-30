@@ -604,10 +604,14 @@
         consecutiveNetErrs = 0;
 
         if (!pr.ok && jd.status === 'not_found') {
-          throw new Error(jd.error || 'Tác vụ nền không còn tồn tại.');
+          const termErr = new Error(jd.error || 'Tác vụ nền không còn tồn tại.');
+          termErr._isTerminalJobError = true;
+          throw termErr;
         }
         if (jd.status === 'error') {
-          throw new Error(jd.error || 'Lỗi xử lý nền!');
+          const termErr = new Error(jd.error || 'Lỗi xử lý nền!');
+          termErr._isTerminalJobError = true;
+          throw termErr;
         }
         if (jd.status === 'done') {
           if (window.VoiceVietQuota && typeof window.VoiceVietQuota.syncFromHeaders === 'function') {
@@ -634,7 +638,7 @@
           : Math.min(minPct + 3, minPct + Math.floor(sec / 4));
         setDubProgress(true, `${liveMsg} (${formatElapsedTimer(sec)})`, shownPct);
       } catch (err) {
-        if (err && /Lỗi|Tác vụ|Đã dừng|cancelled|Không tìm thấy|vượt quá|hết hạn|HTTP 403/i.test(String(err.message || ''))) {
+        if (err && (err._isTerminalJobError || /Lỗi|Tác vụ|Đã dừng|cancelled|Không tìm thấy|vượt quá|hết hạn|HTTP 403/i.test(String(err.message || '')))) {
           throw err;
         }
         consecutiveNetErrs += 1;
@@ -1451,6 +1455,11 @@
         const tgtVal = document.getElementById('dubTargetLang')?.value || 'en';
         if (!srcTxt) return;
         btnRetranslate.disabled = true;
+        setDubProgress(
+          true,
+          isViLang() ? '🌐 Đang biên dịch lại kịch bản thuyết minh...' : '🌐 Retranslating narration script...',
+          45
+        );
         try {
           if (tgtVal === 'same') {
             document.getElementById('dubTranslatedScript').value = srcTxt;
@@ -1460,10 +1469,24 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ text: srcTxt, sourceLang: lastDetectedLang || 'auto', targetLang: tgtVal, ...getProAiConfig() })
             });
-            const d = await r.json();
-            if (r.ok && d.success) {
-              document.getElementById('dubTranslatedScript').value = d.translatedText || '';
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok || !d.success) {
+              throw new Error(d.error || `HTTP ${r.status}`);
             }
+            document.getElementById('dubTranslatedScript').value = d.translatedText || '';
+          }
+          setDubProgress(
+            true,
+            isViLang() ? '✅ Đã dịch lại kịch bản xong!' : '✅ Script retranslated!',
+            100
+          );
+          if (typeof window.showToast === 'function') {
+            window.showToast(isViLang() ? '✅ Đã cập nhật bản dịch mới!' : '✅ Translation updated!', 'success');
+          }
+        } catch (err) {
+          setDubProgress(false);
+          if (typeof window.showToast === 'function') {
+            window.showToast((isViLang() ? 'Lỗi dịch lại: ' : 'Retranslate error: ') + err.message, 'error');
           }
         } finally {
           btnRetranslate.disabled = false;

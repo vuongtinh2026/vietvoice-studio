@@ -484,7 +484,11 @@ def synthesize_vieneu_48k(text: str, voice_or_preset, rate: float = 1.0, pause_s
         if idx < len(segs) - 1 and after_pause > 0:
             pieces.append(np.zeros(int(after_pause * TARGET_SR), dtype=np.float32))
 
+    if not pieces:
+        return encode_float32_to_wav_bytes(np.zeros(int(0.2 * TARGET_SR), dtype=np.float32), TARGET_SR)
     full = np.concatenate(pieces)
+    if full.size == 0:
+        return encode_float32_to_wav_bytes(np.zeros(int(0.2 * TARGET_SR), dtype=np.float32), TARGET_SR)
     peak = float(np.max(np.abs(full)))
     if peak > 0.01:
         full = full * (0.89 / peak)
@@ -1441,6 +1445,7 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                 out_mp4 = os.path.join(out_dir, f"{out_id}_dubbed.mp4") if is_video else ""
 
                 used_roles_set: set[str] = set()
+                my_job_gen = cinema_translator.get_active_translation_gen()
                 if parsed_segs:
                     total_s = len(parsed_segs)
                     done_counter = [0]
@@ -1452,14 +1457,50 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                     )
 
                     def _synth_one_seg(seg_obj: dict) -> dict:
-                        wb = dispatch_synthesize(
-                            seg_obj["text"],
-                            voice_id,
-                            rate=rate,
-                            pause_sec=min(pause_sec, 0.22),
-                            owner_token=owner_token,
-                        )
-                        arr = media_dubber.wav_bytes_to_f32_48k(wb, ffmpeg_bin=FFMPEG_BIN)
+                        cinema_translator._check_not_cancelled(my_job_gen)
+                        arr = np.zeros(0, dtype=np.float32)
+                        seg_txt = seg_obj["text"]
+                        last_s_err = None
+                        for s_try in range(3):
+                            cinema_translator._check_not_cancelled(my_job_gen)
+                            try:
+                                wb = dispatch_synthesize(
+                                    seg_txt,
+                                    voice_id,
+                                    rate=rate,
+                                    pause_sec=min(pause_sec, 0.22),
+                                    owner_token=owner_token,
+                                )
+                                arr = media_dubber.wav_bytes_to_f32_48k(wb, ffmpeg_bin=FFMPEG_BIN)
+                                if arr.size > 0:
+                                    break
+                            except cinema_translator.TranslationCancelledError:
+                                raise
+                            except Exception as se:
+                                last_s_err = se
+                                time.sleep(0.4 * (s_try + 1))
+
+                        if arr.size == 0:
+                            # Per-cue automatic fallback so 1 Edge/Google network blip NEVER fails a 100+ cue video!
+                            try:
+                                info_v = resolve_voice_entry(voice_id) if not voice_id.startswith("private-") else {"language": "vi", "gender": "Nữ"}
+                                v_lang = str(info_v.get("language", "vi")).lower()
+                                if v_lang.startswith("vi"):
+                                    fb_vid = "free-vi-namminh" if info_v.get("gender") == "Nam" else "free-vi-ngoc-huyen"
+                                    wb_fb = dispatch_synthesize(seg_txt, fb_vid, rate=rate, pause_sec=min(pause_sec, 0.22))
+                                    arr = media_dubber.wav_bytes_to_f32_48k(wb_fb, ffmpeg_bin=FFMPEG_BIN)
+                                else:
+                                    g_lang = map_locale_to_google_lang(v_lang)
+                                    wb_fb = synthesize_google_48k(seg_txt, lang=g_lang, rate=rate, pause_sec=min(pause_sec, 0.22))
+                                    arr = media_dubber.wav_bytes_to_f32_48k(wb_fb, ffmpeg_bin=FFMPEG_BIN)
+                            except Exception:
+                                pass
+
+                        if arr.size == 0:
+                            if last_s_err is not None:
+                                print(f"[DubRender] Cue fallback silence for '{seg_txt[:40]}': {last_s_err}", flush=True)
+                            arr = np.zeros(int(0.2 * TARGET_SR), dtype=np.float32)
+
                         with cnt_lock:
                             done_counter[0] += 1
                             dn = done_counter[0]
@@ -1692,7 +1733,16 @@ def run_daemon(port: int = 3099) -> None:
             sys.stderr.write(f"[VoiceViet Daemon] Warmup note: {e}\n")
 
     threading.Thread(target=_warmup, daemon=True).start()
-    server = ReusableThreadingHTTPServer(("127.0.0.1", port), EngineDaemonHandler)
+    server = None
+    for bind_try in range(8):
+        try:
+            server = ReusableThreadingHTTPServer(("127.0.0.1", port), EngineDaemonHandler)
+            break
+        except OSError as bind_e:
+            if bind_try == 7:
+                raise
+            sys.stderr.write(f"[VoiceViet Daemon] Port {port} busy ({bind_e}), retrying...\n")
+            time.sleep(0.8)
     sys.stderr.write(f"[VoiceViet Daemon v8.1] Listening at http://127.0.0.1:{port}\n")
     server.serve_forever()
 

@@ -437,54 +437,63 @@ def _translate_single_chunk_gtx(chunk: str, source_lang: str, target_lang: str) 
     ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36"
 
     for attempt_sl in ([sl, "auto"] if sl != "auto" else ["auto"]):
+        for retry_i in range(3):
+            if retry_i > 0:
+                time.sleep(0.55 * retry_i)
+            try:
+                query_qs = urllib.parse.urlencode({"client": "gtx", "sl": attempt_sl, "tl": tl, "dt": "t"})
+                url = f"https://translate.googleapis.com/translate_a/single?{query_qs}"
+                form_body = urllib.parse.urlencode({"q": chunk}).encode("utf-8")
+                req = urllib.request.Request(
+                    url,
+                    data=form_body,
+                    method="POST",
+                    headers={
+                        "User-Agent": ua,
+                        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                pieces = []
+                if isinstance(data, list) and data and isinstance(data[0], list):
+                    for seg in data[0]:
+                        if isinstance(seg, list) and seg and seg[0]:
+                            pieces.append(str(seg[0]))
+                detected = data[2] if isinstance(data, list) and len(data) > 2 and isinstance(data[2], str) else attempt_sl
+                joined = "".join(pieces).strip()
+                if joined:
+                    return joined, detected
+            except Exception:
+                continue
+
+    # Secondary POST fallback endpoint (clients5 dict-chrome-ex) with retries
+    for retry_c in range(3):
+        if retry_c > 0:
+            time.sleep(0.6 * retry_c)
         try:
-            query_qs = urllib.parse.urlencode({"client": "gtx", "sl": attempt_sl, "tl": tl, "dt": "t"})
-            url = f"https://translate.googleapis.com/translate_a/single?{query_qs}"
-            form_body = urllib.parse.urlencode({"q": chunk}).encode("utf-8")
-            req = urllib.request.Request(
-                url,
-                data=form_body,
+            query_qs2 = urllib.parse.urlencode({"client": "dict-chrome-ex", "sl": "auto", "tl": tl})
+            url2 = f"https://clients5.google.com/translate_a/t?{query_qs2}"
+            body2 = urllib.parse.urlencode({"q": chunk}).encode("utf-8")
+            req2 = urllib.request.Request(
+                url2,
+                data=body2,
                 method="POST",
                 headers={
                     "User-Agent": ua,
                     "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
                 },
             )
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            pieces = []
-            if isinstance(data, list) and data and isinstance(data[0], list):
-                for seg in data[0]:
-                    if isinstance(seg, list) and seg and seg[0]:
-                        pieces.append(str(seg[0]))
-            detected = data[2] if isinstance(data, list) and len(data) > 2 and isinstance(data[2], str) else attempt_sl
-            joined = "".join(pieces).strip()
-            if joined:
-                return joined, detected
+            with urllib.request.urlopen(req2, timeout=15) as resp2:
+                data2 = json.loads(resp2.read().decode("utf-8"))
+            if isinstance(data2, list) and data2:
+                first = data2[0]
+                if isinstance(first, list) and first:
+                    return str(first[0]).strip(), str(first[1] if len(first) > 1 else sl)
+                if isinstance(first, str):
+                    return first.strip(), sl
         except Exception:
             continue
-
-    # Secondary POST fallback endpoint (clients5 dict-chrome-ex)
-    query_qs2 = urllib.parse.urlencode({"client": "dict-chrome-ex", "sl": "auto", "tl": tl})
-    url2 = f"https://clients5.google.com/translate_a/t?{query_qs2}"
-    body2 = urllib.parse.urlencode({"q": chunk}).encode("utf-8")
-    req2 = urllib.request.Request(
-        url2,
-        data=body2,
-        method="POST",
-        headers={
-            "User-Agent": ua,
-            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        },
-    )
-    with urllib.request.urlopen(req2, timeout=15) as resp2:
-        data2 = json.loads(resp2.read().decode("utf-8"))
-    if isinstance(data2, list) and data2:
-        first = data2[0]
-        if isinstance(first, list) and first:
-            return str(first[0]).strip(), str(first[1] if len(first) > 1 else sl)
-        if isinstance(first, str):
-            return first.strip(), sl
     raise RuntimeError(f"Không thể dịch sang ngôn ngữ '{target_lang}'. Vui lòng kiểm tra kết nối mạng!")
 
 
@@ -1068,19 +1077,23 @@ def _recover_skipped_speech_gaps(
     checks cancellation before every gap so it NEVER stalls or adds bloat!
     """
     sr = 16000
-    if audio_f32.size < sr * 12 or total_dur_sec < 14.0:
+    if audio_f32.size < sr * 2 or total_dur_sec < 2.0:
         return existing_segs
 
     sorted_segs = sorted(existing_segs, key=lambda x: (x["start"], x["end"]))
     gaps: list[tuple[float, float]] = []
-    prev_e = 0.0
-    for s in sorted_segs:
-        st, en = float(s["start"]), float(s["end"])
-        if st - prev_e >= 12.0:
-            gaps.append((prev_e, st))
-        prev_e = max(prev_e, en)
-    if total_dur_sec - prev_e >= 12.0:
-        gaps.append((prev_e, total_dur_sec))
+    if not sorted_segs:
+        # Entire short/quiet clip had 0 VAD hits: scan the whole clip with VAD off!
+        gaps.append((0.0, total_dur_sec))
+    else:
+        prev_e = 0.0
+        for s in sorted_segs:
+            st, en = float(s["start"]), float(s["end"])
+            if st - prev_e >= 12.0:
+                gaps.append((prev_e, st))
+            prev_e = max(prev_e, en)
+        if total_dur_sec - prev_e >= 12.0:
+            gaps.append((prev_e, total_dur_sec))
 
     if not gaps:
         return sorted_segs
@@ -1998,18 +2011,19 @@ def mix_and_export_dubbed_outputs(
                 ffmpeg_bin, "-nostdin", "-y",
                 "-i", orig_media_path,
                 "-i", out_wav_path,
-                "-filter_complex", f"[0:v:0]tpad=stop_mode=clone:stop_duration={tail_overhang + 0.15:.2f}[vpad]",
+                "-filter_complex", f"[0:v:0]scale=trunc(iw/2)*2:trunc(ih/2)*2,tpad=stop_mode=clone:stop_duration={tail_overhang + 0.15:.2f}[vpad]",
                 "-map", "[vpad]",
                 "-map", "1:a:0",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                 "-t", f"{audio_dur_sec:.2f}",
                 "-movflags", "+faststart",
                 out_mp4_path,
             ]
+            proc = subprocess.run(mp4_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=dyn_timeout)
         else:
             can_copy = ext in (".mp4", ".mov", ".m4v")
-            v_codec = ["-c:v", "copy"] if can_copy else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
+            v_codec = ["-c:v", "copy"] if can_copy else ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p"]
             dur_args = ["-t", f"{max(vid_dur, audio_dur_sec):.2f}"] if vid_dur > 0.5 else ["-shortest"]
             mp4_cmd = [
                 ffmpeg_bin, "-nostdin", "-y",
@@ -2023,7 +2037,23 @@ def mix_and_export_dubbed_outputs(
                 "-movflags", "+faststart",
                 out_mp4_path,
             ]
-        proc = subprocess.run(mp4_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=dyn_timeout)
+            proc = subprocess.run(mp4_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=dyn_timeout)
+            if (proc.returncode != 0 or not os.path.exists(out_mp4_path) or os.path.getsize(out_mp4_path) < 1000) and can_copy:
+                # Retry cleanly with safe H.264 re-encode if stream-copy hits exotic container timestamps
+                fb_cmd = [
+                    ffmpeg_bin, "-nostdin", "-y",
+                    "-i", orig_media_path,
+                    "-i", out_wav_path,
+                    "-map", "0:v:0",
+                    "-map", "1:a:0",
+                    "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                    *dur_args,
+                    "-movflags", "+faststart",
+                    out_mp4_path,
+                ]
+                proc = subprocess.run(fb_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=dyn_timeout)
         if proc.returncode != 0 or not os.path.exists(out_mp4_path) or os.path.getsize(out_mp4_path) < 1000:
             err_txt = proc.stderr.decode("utf-8", errors="ignore")[-350:]
             raise RuntimeError(f"Lỗi ghép lồng tiếng vào video MP4: {err_txt.strip()}")
@@ -2275,38 +2305,119 @@ def _download_douyin_media(
             raise RuntimeError("Bài đăng Douyin này không chứa luồng video/âm thanh hợp lệ!")
 
         raw_mp4_path = f"{cache_prefix}_raw.mp4"
+        part_mp4_path = f"{cache_prefix}_raw.mp4.part"
         downloaded_ok = False
         max_bytes = 3000 * 1024 * 1024
+        my_job_gen = cinema_translator.get_active_translation_gen()
 
-        for stream_u in candidate_streams:
-            try:
-                safe_stream_u = _validate_safe_public_video_url(stream_u)
-                with sess.get(
-                    safe_stream_u,
-                    stream=True,
-                    allow_redirects=True,
-                    timeout=30,
-                    headers={"Referer": "https://www.iesdouyin.com/"},
-                ) as vr:
-                    if vr.status_code >= 400:
-                        continue
-                    total_b = 0
-                    with open(raw_mp4_path, "wb") as vf:
-                        for ch in vr.iter_content(65536):
-                            if ch:
+        def _download_stream_with_range_resume(stream_u: str) -> bool:
+            safe_stream_u = _validate_safe_public_video_url(stream_u)
+            if os.path.exists(part_mp4_path):
+                try:
+                    os.remove(part_mp4_path)
+                except OSError:
+                    pass
+            total_b = 0
+            expected_total: int | None = None
+            last_ui_ts = 0.0
+
+            for r_try in range(8):
+                cinema_translator._check_not_cancelled(my_job_gen)
+                if r_try > 0:
+                    time.sleep(min(4.0, 0.8 * r_try))
+                req_hdrs = {"Referer": "https://www.iesdouyin.com/"}
+                if total_b > 0:
+                    req_hdrs["Range"] = f"bytes={total_b}-"
+                try:
+                    with sess.get(
+                        safe_stream_u,
+                        stream=True,
+                        allow_redirects=True,
+                        timeout=(12, 30),
+                        headers=req_hdrs,
+                    ) as vr:
+                        if vr.status_code == 416 and expected_total and total_b >= expected_total:
+                            return True
+                        if vr.status_code >= 400:
+                            return False
+                        is_partial = (vr.status_code == 206)
+                        if total_b > 0 and not is_partial:
+                            # Server ignored Range header and sent full file from 0 -> rewrite cleanly
+                            total_b = 0
+                            expected_total = None
+                        cr_hdr = str(vr.headers.get("Content-Range") or "")
+                        cl_hdr = str(vr.headers.get("Content-Length") or "")
+                        m_cr = re.search(r"/(\d+)\s*$", cr_hdr)
+                        if m_cr:
+                            expected_total = int(m_cr.group(1))
+                        elif cl_hdr.isdigit() and total_b == 0:
+                            expected_total = int(cl_hdr)
+
+                        open_mode = "ab" if (total_b > 0 and is_partial) else "wb"
+                        with open(part_mp4_path, open_mode) as vf:
+                            for ch in vr.iter_content(131072):
+                                cinema_translator._check_not_cancelled(my_job_gen)
+                                if not ch:
+                                    continue
                                 total_b += len(ch)
                                 if total_b > max_bytes:
                                     raise RuntimeError("Dung lượng video Douyin vượt quá giới hạn 3GB!")
                                 vf.write(ch)
-                    if total_b > 2000:
-                        downloaded_ok = True
-                        break
-            except RuntimeError:
-                raise
-            except Exception:
-                continue
+                                now_t = time.time()
+                                if (now_t - last_ui_ts) >= 0.8:
+                                    last_ui_ts = now_t
+                                    mb_done = total_b / (1024 * 1024)
+                                    if expected_total and expected_total > 0:
+                                        frac = min(1.0, total_b / expected_total)
+                                        pct_dl = 14 + int(frac * 5)
+                                        mb_tot = expected_total / (1024 * 1024)
+                                        set_dub_live_progress(
+                                            f"🎬 Đang tải video Douyin ({mb_done:.1f} / {mb_tot:.1f} MB)...",
+                                            f"🎬 Downloading Douyin video ({mb_done:.1f} / {mb_tot:.1f} MB)...",
+                                            pct_dl,
+                                        )
+                                    else:
+                                        set_dub_live_progress(
+                                            f"🎬 Đang tải video Douyin ({mb_done:.1f} MB)...",
+                                            f"🎬 Downloading Douyin video ({mb_done:.1f} MB)...",
+                                            16,
+                                        )
+
+                        if expected_total is not None and total_b < expected_total:
+                            # Douyin CDN closed HTTP socket cleanly around 64MB -> resume next Range!
+                            continue
+                        return total_b > 2000
+                except cinema_translator.TranslationCancelledError:
+                    raise
+                except RuntimeError:
+                    raise
+                except Exception:
+                    if total_b > 0:
+                        # Network blip / ChunkedEncodingError after receiving bytes -> resume from exact offset!
+                        continue
+                    return False
+            return bool(total_b > 2000 and (expected_total is None or total_b >= expected_total))
+
+        try:
+            for stream_u in candidate_streams:
+                cinema_translator._check_not_cancelled(my_job_gen)
+                if _download_stream_with_range_resume(stream_u):
+                    os.replace(part_mp4_path, raw_mp4_path)
+                    downloaded_ok = True
+                    break
+        finally:
+            if os.path.exists(part_mp4_path):
+                try:
+                    os.remove(part_mp4_path)
+                except OSError:
+                    pass
 
         if not downloaded_ok or not os.path.exists(raw_mp4_path):
+            if os.path.exists(raw_mp4_path):
+                try:
+                    os.remove(raw_mp4_path)
+                except OSError:
+                    pass
             raise RuntimeError("Không thể tải tệp video từ máy chủ CDN của Douyin. Vui lòng thử lại!")
 
     if mode == "audio":
@@ -2341,17 +2452,29 @@ def _download_douyin_media(
         if v_codec_name and v_codec_name not in ("h264", "avc1"):
             raw_probe = probe_media_info(raw_mp4_path, ffmpeg_bin=ffmpeg_bin)
             tc_timeout = max(300, int(float(raw_probe.get("durationSec") or 0.0) * 0.85) + 240)
-            subprocess.run(
+            p_hw = subprocess.run(
                 [
                     ffmpeg_bin, "-nostdin", "-y", "-i", raw_mp4_path,
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                    "-c:v", "h264_videotoolbox", "-q:v", "64", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_path,
                 ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 timeout=tc_timeout,
-                check=True,
             )
+            if p_hw.returncode != 0 or not os.path.exists(final_path) or os.path.getsize(final_path) < 1000:
+                subprocess.run(
+                    [
+                        ffmpeg_bin, "-nostdin", "-y", "-i", raw_mp4_path,
+                        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_path,
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    timeout=tc_timeout,
+                    check=True,
+                )
             try:
                 os.remove(raw_mp4_path)
             except OSError:
@@ -2398,13 +2521,18 @@ def download_online_video_url(
             pass
 
     if _is_douyin_url(clean_url):
-        res_meta = _download_douyin_media(clean_url, cache_prefix=cache_prefix, mode=mode, ffmpeg_bin=ffmpeg_bin)
         try:
-            with open(meta_cache_path, "w", encoding="utf-8") as mf:
-                json.dump(res_meta, mf, ensure_ascii=False)
-        except Exception:
-            pass
-        return res_meta
+            res_meta = _download_douyin_media(clean_url, cache_prefix=cache_prefix, mode=mode, ffmpeg_bin=ffmpeg_bin)
+            try:
+                with open(meta_cache_path, "w", encoding="utf-8") as mf:
+                    json.dump(res_meta, mf, ensure_ascii=False)
+            except Exception:
+                pass
+            return res_meta
+        except cinema_translator.TranslationCancelledError:
+            raise
+        except Exception as dy_err:
+            print(f"[Douyin Primary] Falling back to yt-dlp after error: {dy_err}", flush=True)
 
     try:
         import yt_dlp
@@ -2420,6 +2548,10 @@ def download_online_video_url(
         "noprogress": True,
         "max_filesize": 3000 * 1024 * 1024,
         "socket_timeout": 30,
+        "retries": 10,
+        "fragment_retries": 10,
+        "extractor_retries": 5,
+        "http_chunk_size": 10485760,
         "outtmpl": f"{cache_prefix}.%(ext)s",
     }
     if ffmpeg_dir and os.path.isdir(ffmpeg_dir):
@@ -2436,12 +2568,27 @@ def download_online_video_url(
         )
         ydl_opts["merge_output_format"] = "mp4"
 
-    try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(clean_url, download=True)
-            prepared = ydl.prepare_filename(info)
-    except Exception as e:
-        raise RuntimeError(f"Không thể tải video từ đường link này: {str(e)[:220]}")
+    last_ydl_err: Exception | None = None
+    info = None
+    prepared = ""
+    client_attempts: list[dict] = [dict(ydl_opts)]
+    if "youtube.com" in clean_url or "youtu.be" in clean_url:
+        alt_opts = dict(ydl_opts)
+        alt_opts["extractor_args"] = {"youtube": {"player_client": ["android_vr", "ios", "web"]}}
+        client_attempts.append(alt_opts)
+
+    for opt_try in client_attempts:
+        try:
+            with yt_dlp.YoutubeDL(opt_try) as ydl:
+                info = ydl.extract_info(clean_url, download=True)
+                prepared = ydl.prepare_filename(info)
+                last_ydl_err = None
+                break
+        except Exception as e:
+            last_ydl_err = e
+            continue
+    if last_ydl_err is not None or info is None:
+        raise RuntimeError(f"Không thể tải video từ đường link này: {str(last_ydl_err)[:220]}")
 
     media_path = prepared
     if not os.path.exists(media_path):
