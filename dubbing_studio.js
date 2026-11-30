@@ -238,7 +238,7 @@
         .replace(/^\s*\[\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?\s*-\s*\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?\]\s*/, '')
         .replace(/^\[[^\]]{2,28}\]\s*/, '')
         .trim())
-      .filter(Boolean)
+      .filter(s => s && !/^\(\s*giữ\s+tiếng\s*(?:hét\s*)?gốc\s*\)$/i.test(s))
       .join(' ')
       .trim();
   }
@@ -385,9 +385,19 @@
     const intlGroup = pool.filter(v => v.language !== 'vi');
 
     if (viGroup.length > 0) {
+      const dramaticTags = {
+        'free-vi-minh-quan': '🎬 Bình luận/Hành động sắc nét',
+        'free-vi-pham-tuyen': '⚔️ Kiếm hiệp/Khoa huyễn hào sảng',
+        'free-vi-hoaimy': '💫 Nữ Neural biểu cảm truyền cảm',
+        'free-vi-ngoc-huyen': '🎙️ Review phim chuẩn 48kHz',
+        'free-vi-namminh': '🎥 Thuyết minh Nam đĩnh đạc',
+        'free-vi-duy-oryx': '🔥 Siêu trầm điện ảnh/Trailer',
+        'free-vi-thien-tam': '📖 Kể chuyện đêm khuya ấm trầm'
+      };
       html += `<optgroup label="${isVi ? '🇻🇳 Giọng AI Tiếng Việt Studio 48kHz' : '🇻🇳 Vietnamese 48kHz Studio Voices'}">`;
       viGroup.forEach(v => {
-        html += `<option value="${v.id}">✨ ${esc(fmtName(v))} (${esc(fmtGender(v.gender))})</option>`;
+        const tag = (isVi && dramaticTags[v.id]) ? ` • ${dramaticTags[v.id]}` : '';
+        html += `<option value="${v.id}">✨ ${esc(fmtName(v))} (${esc(fmtGender(v.gender))})${esc(tag)}</option>`;
       });
       html += '</optgroup>';
     }
@@ -428,7 +438,11 @@
         hi: 'free-intl-hi-in-swara',
         km: 'free-intl-km-kh-sreymom'
       };
-      const prefId = preferredMap[effectiveLang];
+      let savedVoice = '';
+      if (!prevVoice && effectiveLang === 'vi') {
+        try { savedVoice = localStorage.getItem('voxly_dub_vi_voice') || ''; } catch {}
+      }
+      const prefId = (savedVoice && matchingVoices.some(v => v.id === savedVoice)) ? savedVoice : preferredMap[effectiveLang];
       const pref = (prefId && matchingVoices.find(v => v.id === prefId))
         || matchingVoices.find(v => String(v.language || '').toLowerCase() === 'en-us' && v.featured)
         || matchingVoices.find(v => v.featured)
@@ -932,6 +946,7 @@
     const smartDucking = document.getElementById('dubSmartDuckChk') ? document.getElementById('dubSmartDuckChk').checked : true;
     const syncTimeline = document.getElementById('dubSyncTimelineChk') ? document.getElementById('dubSyncTimelineChk').checked : true;
     const autoFitTiming = document.getElementById('dubAutoFitChk') ? document.getElementById('dubAutoFitChk').checked : true;
+    const narrationStyle = document.getElementById('dubNarrationStyleSelect')?.value || 'cinematic';
     const multiVoiceCast = false;
 
     const baseStep2Msg = selectedIsVideo
@@ -959,6 +974,7 @@
         smartDucking,
         syncTimeline,
         autoFitTiming,
+        narrationStyle,
         multiVoiceCast,
         mediaSessionId: currentMediaSessionId
       })
@@ -1070,12 +1086,29 @@
     const aiProvSel = document.getElementById('dubAiProviderSelect');
     const aiKeyIn = document.getElementById('dubAiApiKeyInput');
     const aiMdlSel = document.getElementById('dubAiModelSelect');
+    const narStyleSel = document.getElementById('dubNarrationStyleSelect');
     if (aiProvSel) {
       let savedProv = (() => { try { return localStorage.getItem('voxly_dub_ai_provider') || 'local'; } catch { return 'local'; } })();
       if (savedProv === 'local_fast') savedProv = 'local';
+      // Upgrade default from heavy local_14b -> fast local 8B unless user manually re-picks 14B
+      if (savedProv === 'local_14b') {
+        const hasCloudKey = ['gemini', 'deepseek', 'openai'].some(p => {
+          try { return Boolean((localStorage.getItem(`voxly_dub_ai_key_${p}`) || '').trim()); } catch { return false; }
+        });
+        savedProv = hasCloudKey ? (['gemini', 'deepseek', 'openai'].find(p => {
+          try { return Boolean((localStorage.getItem(`voxly_dub_ai_key_${p}`) || '').trim()); } catch { return false; }
+        }) || 'local') : 'local';
+      }
       if ([...aiProvSel.options].some(o => o.value === savedProv)) aiProvSel.value = savedProv;
       syncAiProviderUi();
       aiProvSel.addEventListener('change', () => syncAiProviderUi());
+    }
+    if (narStyleSel) {
+      const savedStyle = (() => { try { return localStorage.getItem('voxly_dub_narration_style') || 'cinematic'; } catch { return 'cinematic'; } })();
+      if ([...narStyleSel.options].some(o => o.value === savedStyle)) narStyleSel.value = savedStyle;
+      narStyleSel.addEventListener('change', () => {
+        try { localStorage.setItem('voxly_dub_narration_style', narStyleSel.value); } catch {}
+      });
     }
     if (aiKeyIn) {
       aiKeyIn.addEventListener('input', () => {
@@ -1227,6 +1260,14 @@
     syncTimeRangeBadge();
     const btnOutApplyRemix = document.getElementById('btnDubOutApplyRemix');
     const tgtSel = document.getElementById('dubTargetLang');
+    const voiceSelMain = document.getElementById('dubTargetVoice');
+    if (voiceSelMain) {
+      voiceSelMain.addEventListener('change', () => {
+        if ((tgtSel?.value || 'vi') === 'vi' && voiceSelMain.value) {
+          try { localStorage.setItem('voxly_dub_vi_voice', voiceSelMain.value); } catch {}
+        }
+      });
+    }
     const showAllChk = document.getElementById('dubShowAllVoicesChk');
     const btnPreviewVoice = document.getElementById('btnDubPreviewVoice');
     const btnFullAuto = document.getElementById('btnDubFullAuto');

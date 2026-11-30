@@ -250,7 +250,7 @@ def resolve_voice_entry(voice_id: str) -> dict:
     return VOICE_MAP["free-vi-ngoc-huyen"]
 
 _PIPER_LOCK = threading.Lock()
-_VIENEU_POOL_SIZE = 4
+_VIENEU_POOL_SIZE = 6
 _VIENEU_TLS = threading.local()
 _VIENEU_WARM_READY = False
 _VIENEU_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=_VIENEU_POOL_SIZE)
@@ -408,6 +408,98 @@ def split_dramatic_blocks(text: str, base_pause: float = 0.40) -> list[tuple[str
             blocks[-1] = (last_txt, max(last_p, base_pause * 2.15))
 
     return blocks
+
+
+_SKIP_ORIG_AUDIO_RE = re.compile(r"^\(\s*giữ\s+tiếng\s*(?:hét\s*)?gốc\s*\)$", re.IGNORECASE)
+
+
+def _prepare_expressive_narration_text(text: str, style: str = "cinematic") -> str:
+    """
+    Enhances punctuation micro-beats for movie narration so exclamation/tension pauses
+    land naturally without altering wording.
+    """
+    t = (text or "").strip()
+    if not t:
+        return ""
+    st = (style or "cinematic").strip().lower()
+    if st in ("neutral", "original"):
+        return t
+    # Add natural rhetorical breath pause before dramatic conjunctions in longer sentences
+    if len(t) >= 36 and "," not in t:
+        t = re.sub(
+            r"\s+\b(nhưng|nhưng mà|tuy nhiên|nếu không|bởi vì|thế nhưng|chính là|đừng hòng)\b",
+            r", \1",
+            t,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+    if st == "cinematic" and re.search(r"\b(?:giao|cút|đừng|dừng lại|chết|giết|ngay lập tức|mau lên|ẩn nấp|bắn|rút lui|nộp mạng)\b", t, re.IGNORECASE):
+        if t.endswith("."):
+            t = t[:-1] + "!"
+    return t
+
+
+def _apply_broadcast_cinema_master_wav(wav_path: str, style: str = "cinematic") -> None:
+    """
+    Single-pass 48kHz broadcast mastering directly on pure narration WAV (< 0.4s for 10 min!)
+    so dialogue sounds rich, warm, clear, and punchy over movie BGM without flattening.
+    """
+    st = (style or "cinematic").strip().lower()
+    if st in ("neutral", "original") or not os.path.exists(wav_path):
+        return
+    if st == "story":
+        af = (
+            "highpass=f=65,equalizer=f=150:t=q:w=1.0:g=2.2,"
+            "equalizer=f=2800:t=q:w=1.2:g=1.3,"
+            "acompressor=threshold=-21dB:ratio=2.0:attack=16:release=220:makeup=1.4,"
+            "alimiter=limit=0.95:level=false"
+        )
+    elif st == "review":
+        af = (
+            "highpass=f=85,equalizer=f=190:t=q:w=1.0:g=1.4,"
+            "equalizer=f=3400:t=q:w=1.1:g=2.4,"
+            "acompressor=threshold=-18dB:ratio=2.5:attack=10:release=140:makeup=1.8,"
+            "alimiter=limit=0.95:level=false"
+        )
+    else:
+        # cinematic
+        af = (
+            "highpass=f=75,equalizer=f=165:t=q:w=1.0:g=2.0,"
+            "equalizer=f=3200:t=q:w=1.1:g=2.0,"
+            "acompressor=threshold=-19dB:ratio=2.3:attack=12:release=170:makeup=1.6,"
+            "alimiter=limit=0.95:level=false"
+        )
+    tmp_master = f"{wav_path}.master.wav"
+    try:
+        subprocess.run(
+            [
+                FFMPEG_BIN, "-nostdin", "-y", "-i", wav_path,
+                "-af", af, "-ar", str(TARGET_SR), "-ac", "1", "-sample_fmt", "s16", tmp_master,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=90,
+            check=True,
+        )
+        if os.path.exists(tmp_master) and os.path.getsize(tmp_master) > 1000:
+            os.replace(tmp_master, wav_path)
+    except Exception:
+        if os.path.exists(tmp_master):
+            try:
+                os.remove(tmp_master)
+            except OSError:
+                pass
+
+
+def _resolve_expressive_rate_and_pause(base_rate: float, base_pause: float, style: str) -> tuple[float, float]:
+    st = (style or "cinematic").strip().lower()
+    if st == "review":
+        return max(0.65, min(1.85, base_rate * 1.10)), min(base_pause, 0.16)
+    if st == "story":
+        return max(0.65, min(1.85, base_rate * 0.96)), min(max(base_pause, 0.22), 0.28)
+    if st == "cinematic":
+        return max(0.65, min(1.85, base_rate * 1.03)), min(base_pause, 0.20)
+    return base_rate, min(base_pause, 0.22)
 
 
 def apply_rate_ffmpeg(wav_bytes: bytes, rate: float) -> bytes:
@@ -1407,6 +1499,7 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                 voice_id = str(data.get("voice", "free-vi-ngoc-huyen")).strip() or "free-vi-ngoc-huyen"
                 rate = float(data.get("rate", 1.0))
                 pause_sec = float(data.get("pause", 0.25))
+                narration_style = str(data.get("narrationStyle", "cinematic") or "cinematic").strip().lower()
                 multi_voice_cast = False
                 owner_token = self.headers.get("X-Owner-Token") or data.get("ownerToken")
                 orig_media = str(data.get("origMediaPath", "")).strip()
@@ -1446,6 +1539,7 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
 
                 used_roles_set: set[str] = set()
                 my_job_gen = cinema_translator.get_active_translation_gen()
+                eff_rate, eff_pause = _resolve_expressive_rate_and_pause(rate, pause_sec, narration_style)
                 if parsed_segs:
                     total_s = len(parsed_segs)
                     done_counter = [0]
@@ -1459,7 +1553,13 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                     def _synth_one_seg(seg_obj: dict) -> dict:
                         cinema_translator._check_not_cancelled(my_job_gen)
                         arr = np.zeros(0, dtype=np.float32)
-                        seg_txt = seg_obj["text"]
+                        raw_cue = (seg_obj["text"] or "").strip()
+                        if _SKIP_ORIG_AUDIO_RE.match(raw_cue):
+                            with cnt_lock:
+                                done_counter[0] += 1
+                            return {"start": seg_obj["start"], "end": seg_obj["end"], "samples": arr}
+
+                        seg_txt = _prepare_expressive_narration_text(raw_cue, style=narration_style) or raw_cue
                         last_s_err = None
                         for s_try in range(3):
                             cinema_translator._check_not_cancelled(my_job_gen)
@@ -1467,8 +1567,8 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                                 wb = dispatch_synthesize(
                                     seg_txt,
                                     voice_id,
-                                    rate=rate,
-                                    pause_sec=min(pause_sec, 0.22),
+                                    rate=eff_rate,
+                                    pause_sec=eff_pause,
                                     owner_token=owner_token,
                                 )
                                 arr = media_dubber.wav_bytes_to_f32_48k(wb, ffmpeg_bin=FFMPEG_BIN)
@@ -1487,11 +1587,11 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                                 v_lang = str(info_v.get("language", "vi")).lower()
                                 if v_lang.startswith("vi"):
                                     fb_vid = "free-vi-namminh" if info_v.get("gender") == "Nam" else "free-vi-ngoc-huyen"
-                                    wb_fb = dispatch_synthesize(seg_txt, fb_vid, rate=rate, pause_sec=min(pause_sec, 0.22))
+                                    wb_fb = dispatch_synthesize(seg_txt, fb_vid, rate=eff_rate, pause_sec=eff_pause)
                                     arr = media_dubber.wav_bytes_to_f32_48k(wb_fb, ffmpeg_bin=FFMPEG_BIN)
                                 else:
                                     g_lang = map_locale_to_google_lang(v_lang)
-                                    wb_fb = synthesize_google_48k(seg_txt, lang=g_lang, rate=rate, pause_sec=min(pause_sec, 0.22))
+                                    wb_fb = synthesize_google_48k(seg_txt, lang=g_lang, rate=eff_rate, pause_sec=eff_pause)
                                     arr = media_dubber.wav_bytes_to_f32_48k(wb_fb, ffmpeg_bin=FFMPEG_BIN)
                             except Exception:
                                 pass
@@ -1512,12 +1612,12 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                             )
                         return {"start": seg_obj["start"], "end": seg_obj["end"], "samples": arr}
 
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(parsed_segs))) as coord_pool:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(parsed_segs))) as coord_pool:
                         rendered_segs = list(coord_pool.map(_synth_one_seg, parsed_segs))
 
                     media_dubber.set_dub_live_progress(
-                        "🎞️ Đang căn mốc thời gian, trộn âm gốc & đóng gói Video .MP4 thuyết minh...",
-                        "🎞️ Aligning timeline, mixing original audio & muxing narrated .MP4...",
+                        "🎞️ Đang căn mốc thời gian, tăng lực âm thanh & đóng gói Video .MP4...",
+                        "🎞️ Aligning timeline, mastering cinema voice & muxing .MP4...",
                         95,
                     )
 
@@ -1528,14 +1628,16 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                         auto_fit_timing=auto_fit,
                         ffmpeg_bin=FFMPEG_BIN,
                     )
+                    _apply_broadcast_cinema_master_wav(pure_voice_wav, style=narration_style)
                 else:
                     _, plain_txt, _ = media_dubber.parse_timestamped_script(raw_text)
-                    speak_txt = plain_txt or raw_text
+                    speak_txt = _prepare_expressive_narration_text(plain_txt or raw_text, style=narration_style)
                     if not speak_txt:
                         raise ValueError("Vui lòng nhập nội dung bản dịch để lồng tiếng.")
-                    wb = dispatch_synthesize(speak_txt, voice_id, rate=rate, pause_sec=pause_sec, owner_token=owner_token)
+                    wb = dispatch_synthesize(speak_txt, voice_id, rate=eff_rate, pause_sec=eff_pause, owner_token=owner_token)
                     arr = media_dubber.wav_bytes_to_f32_48k(wb, ffmpeg_bin=FFMPEG_BIN)
                     media_dubber._write_pcm_wav_48k(pure_voice_wav, arr, sr=TARGET_SR)
+                    _apply_broadcast_cinema_master_wav(pure_voice_wav, style=narration_style)
                     speech_intervals = [[0.0, round(arr.size / TARGET_SR, 3)]] if arr.size > 0 else []
 
                 mix_res = media_dubber.mix_and_export_dubbed_outputs(

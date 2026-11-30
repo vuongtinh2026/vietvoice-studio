@@ -900,20 +900,34 @@
             <div class="p-3 rounded-xl bg-[#050811]/90 border border-purple-400/35 flex flex-col gap-2">
               <label for="dubAiProviderSelect" class="text-[11px] font-extrabold text-purple-200 flex items-center gap-1.5">
                 <i class="fa-solid fa-brain text-purple-400"></i>
-                <span class="lang-only-vi">Động Cơ AI Biên Dịch Thuyết Minh:</span>
-                <span class="lang-only-global hidden">Pro Narration Translation AI Engine:</span>
+                <span class="lang-only-vi">Động Cơ AI Biên Dịch Thuyết Minh (Khuyên dùng Gemini / DeepSeek để dịch trong 15s chuẩn điện ảnh):</span>
+                <span class="lang-only-global hidden">Pro Narration Translation AI Engine (Gemini / DeepSeek recommended for 15s cinema-grade translation):</span>
               </label>
               <select id="dubAiProviderSelect" class="w-full bg-slate-950 border border-purple-400/40 rounded-xl px-3 py-2 text-xs text-white font-semibold focus:outline-none focus:ring-1 focus:ring-purple-400 cursor-pointer">
-                <option value="local">⚡ AI Thuyết Minh Nội Bộ 8B Pro (Nhanh • Bám sát nghĩa gốc từng từ • Miễn phí)</option>
-                <option value="local_14b">✨ AI Thuyết Minh Nội Bộ 14B Siêu Chi Tiết (Hợp phim ngắn &lt; 10 phút • Miễn phí)</option>
-                <option value="gemini">💎 Google Gemini 3.8 Flash / Pro (Mới nhất • Siêu tốc 15s &amp; Cực chuẩn • API Key)</option>
-                <option value="deepseek">🚀 DeepSeek V3 (Dịch Trung-Nhật-Việt Siêu Chuẩn • API Key)</option>
+                <option value="gemini">💎 Google Gemini 3.8 Flash / Pro (Siêu tốc 15s • Xưng hô kịch tính chuẩn nhất • API Key)</option>
+                <option value="deepseek">🚀 DeepSeek V3 (Vua dịch Trung-Việt điện ảnh 15s • Rẻ ~30đ/video • API Key)</option>
+                <option value="local">⚡ AI Thuyết Minh Nội Bộ 8B Pro (Nhanh gấp 3x • Chạy trên máy • Miễn phí)</option>
+                <option value="local_14b">✨ AI Thuyết Minh Nội Bộ 14B Chi Tiết (Chậm ~8–10p cho phim dài • Miễn phí)</option>
                 <option value="openai">🤖 OpenAI GPT-4o (Biên Dịch Quốc Tế Cao Cấp • API Key)</option>
               </select>
 
               <div id="dubAiCloudConfigRow" class="hidden grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
                 <input type="password" id="dubAiApiKeyInput" autocomplete="off" placeholder="Dán API Key (chỉ lưu cục bộ trên máy bạn)..." class="sm:col-span-7 bg-slate-950 border border-cyan-400/40 rounded-lg px-2.5 py-1.5 text-[11px] text-cyan-100 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-cyan-400" />
                 <select id="dubAiModelSelect" class="sm:col-span-5 bg-slate-950 border border-white/15 rounded-lg px-2 py-1.5 text-[11px] text-slate-200 font-mono focus:outline-none cursor-pointer"></select>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1.5 items-center border-t border-white/10 mt-1">
+                <label for="dubNarrationStyleSelect" class="sm:col-span-5 text-[11px] font-bold text-pink-200 flex items-center gap-1.5">
+                  <i class="fa-solid fa-theater-masks text-pink-400"></i>
+                  <span class="lang-only-vi">Biểu cảm &amp; Sắc thái giọng đọc:</span>
+                  <span class="lang-only-global hidden">Narration Expression &amp; Delivery Style:</span>
+                </label>
+                <select id="dubNarrationStyleSelect" class="sm:col-span-7 bg-slate-950 border border-pink-400/35 rounded-lg px-2.5 py-1.5 text-[11px] text-pink-100 font-semibold focus:outline-none focus:ring-1 focus:ring-pink-400 cursor-pointer">
+                  <option value="cinematic">🎬 Điện Ảnh Kịch Tính (Nhấn nhá có lực • Tròn âm 48kHz • Mặc định)</option>
+                  <option value="review">🔥 Review Phim Cuốn Hút (+10% nhịp nhanh • Sắc nét sôi nổi)</option>
+                  <option value="story">📖 Kể Chuyện Trầm Ấm (Nhịp khoan thai • Dày giọng sâu lắng)</option>
+                  <option value="neutral">🎙️ Chuẩn Tự Nhiên Gốc (Không hiệu ứng nhấn âm)</option>
+                </select>
               </div>
             </div>
           </div>
@@ -2846,7 +2860,7 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
   <!-- Pro Studio Extensions (Private Vault, 110 Countries, Multi-Speaker Stem Studio, VietQR) -->
   <script src="studio_pro.js?v=9.7"></script>
   <!-- Multilingual Audio & Video AI Narration Studio (MP3 / MP4 / YouTube / Douyin) -->
-  <script src="dubbing_studio.js?v=10.7"></script>
+  <script src="dubbing_studio.js?v=10.8"></script>
   <!-- Option 2 License Key, HWID Lock, Real Order/Bank Checkout & Owner Admin Console -->
   <script src="license_client_ui.js?v=9.7"></script>
 </body>

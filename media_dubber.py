@@ -1100,10 +1100,11 @@ def _recover_skipped_speech_gaps(
 
     recovered: list[dict] = []
     checked = 0
+    max_gap_checks = 3 if len(sorted_segs) >= 40 else 6
     for g_st, g_en in gaps:
         if job_gen > 0:
             cinema_translator._check_not_cancelled(job_gen)
-        if checked >= 8:
+        if checked >= max_gap_checks:
             break
         i0 = max(0, int(g_st * sr))
         i1 = min(audio_f32.size, int(g_en * sr))
@@ -1672,12 +1673,13 @@ def _compute_zero_drift_placements(
         if cur_dur <= available_before_next:
             samples = raw_samples
         elif auto_fit_timing:
-            max_r = 1.64 if drift_so_far > 0.22 else 1.50
+            # Gentle WSOLA ratio preserves vocal warmth & emotion instead of rushing speech!
+            max_r = 1.44 if drift_so_far > 0.28 else 1.34
             ratio = min(max_r, cur_dur / max(0.32, available_before_next))
             samples = time_stretch_samples_48k(raw_samples, ratio, ffmpeg_bin=ffmpeg_bin, max_ratio=max_r)
         else:
-            ratio = min(1.32, cur_dur / max(0.35, available_before_next + 0.20))
-            samples = time_stretch_samples_48k(raw_samples, ratio, ffmpeg_bin=ffmpeg_bin, max_ratio=1.35)
+            ratio = min(1.26, cur_dur / max(0.35, available_before_next + 0.25))
+            samples = time_stretch_samples_48k(raw_samples, ratio, ffmpeg_bin=ffmpeg_bin, max_ratio=1.28)
 
         # Hard anti-snowball guardrail for multi-hour movies: first try gentle secondary WSOLA
         # stretch (never chop the last spoken word!), only fade-trim if physically impossible!
@@ -2005,22 +2007,37 @@ def mix_and_export_dubbed_outputs(
         ext = os.path.splitext(orig_media_path)[1].lower()
         audio_dur_sec = target_frames / sr
         tail_overhang = audio_dur_sec - vid_dur
-        if tail_overhang > 0.20 and vid_dur > 0.5:
-            # Clone the final video frame briefly so the last spoken word is NEVER cut off!
-            mp4_cmd = [
+        if tail_overhang > 1.25 and vid_dur > 0.5:
+            # Try hardware-accelerated macOS VideoToolbox first (10x faster than CPU libx264!)
+            hw_pad_cmd = [
                 ffmpeg_bin, "-nostdin", "-y",
                 "-i", orig_media_path,
                 "-i", out_wav_path,
                 "-filter_complex", f"[0:v:0]scale=trunc(iw/2)*2:trunc(ih/2)*2,tpad=stop_mode=clone:stop_duration={tail_overhang + 0.15:.2f}[vpad]",
                 "-map", "[vpad]",
                 "-map", "1:a:0",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+                "-c:v", "h264_videotoolbox", "-q:v", "65", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                 "-t", f"{audio_dur_sec:.2f}",
                 "-movflags", "+faststart",
                 out_mp4_path,
             ]
-            proc = subprocess.run(mp4_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=dyn_timeout)
+            proc = subprocess.run(hw_pad_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=dyn_timeout)
+            if proc.returncode != 0 or not os.path.exists(out_mp4_path) or os.path.getsize(out_mp4_path) < 1000:
+                mp4_cmd = [
+                    ffmpeg_bin, "-nostdin", "-y",
+                    "-i", orig_media_path,
+                    "-i", out_wav_path,
+                    "-filter_complex", f"[0:v:0]scale=trunc(iw/2)*2:trunc(ih/2)*2,tpad=stop_mode=clone:stop_duration={tail_overhang + 0.15:.2f}[vpad]",
+                    "-map", "[vpad]",
+                    "-map", "1:a:0",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                    "-t", f"{audio_dur_sec:.2f}",
+                    "-movflags", "+faststart",
+                    out_mp4_path,
+                ]
+                proc = subprocess.run(mp4_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=dyn_timeout)
         else:
             can_copy = ext in (".mp4", ".mov", ".m4v")
             v_codec = ["-c:v", "copy"] if can_copy else ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p"]

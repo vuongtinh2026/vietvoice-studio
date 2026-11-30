@@ -1555,6 +1555,7 @@ const server = http.createServer(async (req, res) => {
       const pause = parseFloat(payload.pause) || 0.25;
       const syncTimeline = payload.syncTimeline !== false;
       const autoFitTiming = payload.autoFitTiming !== false;
+      const narrationStyle = String(payload.narrationStyle || 'cinematic').trim() || 'cinematic';
       const multiVoiceCast = false;
       const origVolumePct = payload.origVolumePct !== undefined && payload.origVolumePct !== null
         ? Math.max(0, Math.min(100, Number(payload.origVolumePct)))
@@ -1605,16 +1606,17 @@ const server = http.createServer(async (req, res) => {
       }
 
       const spokenOnlyText = hasTimestamps && parsedSegs.length > 0
-        ? parsedSegs.map(s => s.text).join(' ').trim()
+        ? parsedSegs.map(s => s.text).filter(t => !/^\(\s*giữ\s+tiếng\s*(?:hét\s*)?gốc\s*\)$/i.test(t.trim())).join(' ').trim()
         : normalizeTextForVoice(rawText, voice);
 
-      if (!spokenOnlyText) {
+      const hasAnyRenderableCue = Boolean(spokenOnlyText) || (hasTimestamps && parsedSegs.length > 0);
+      if (!hasAnyRenderableCue) {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ success: false, error: 'Nội dung thoại sau mốc thời gian đang trống!' }));
         return;
       }
 
-      const charCost = spokenOnlyText.length;
+      const charCost = spokenOnlyText ? spokenOnlyText.length : 1;
       const preCheck = await verifyAndConsumeLicenseQuota(req, payload, charCost, true);
       if (!preCheck.ok) {
         res.writeHead(preCheck.status || 403, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1661,6 +1663,7 @@ const server = http.createServer(async (req, res) => {
           voice,
           rate,
           pause,
+          narrationStyle,
           multiVoiceCast,
           ownerToken: ownerToken || undefined,
           origMediaPath: meta.origPath || '',

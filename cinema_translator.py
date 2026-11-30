@@ -215,7 +215,27 @@ _ZH_PURE_SEMANTIC_EXPAND: list[tuple[str, str]] = [
     ("赌个屁", "赌什么鬼啊"),
     ("涨个屁", "赚什么鬼啊"),
     ("踩了什么狗屎运", "怎么会有这么好的运气"),
+    ("一种植物", "卧槽真离谱"),
+    ("碳基肉体", "碳基凡胎"),
+    ("送三", "送死"),
+    ("异化", "异兽化突变"),
 ]
+
+_PURE_VOCALIZATION_SRC_RE = re.compile(
+    r"^(?:[呀啊哇哦哼呃哈嘿唔呜唉哎喂啊]|ah+|oh+|uh+|eh+|hm+|ああ+|うわ+|ぎゃあ+|えっ+)[\s,.!?。？！…~～\-]*$",
+    re.IGNORECASE,
+)
+
+
+def is_pure_vocalization_source(text: str) -> bool:
+    clean = re.sub(r"\s+", "", (text or "").strip())
+    if not clean:
+        return True
+    if len(clean) <= 10 and _PURE_VOCALIZATION_SRC_RE.match(clean):
+        return True
+    if re.fullmatch(r"(?:[呀啊哇哦哼呃唔呜唉]+[.!?。？！~～]*){1,6}", clean):
+        return True
+    return False
 
 # Exact unambiguous 1-3 char utterances (never depend on gender/kinship!)
 _ZH_EXACT_SHORT_UTTERANCES_VI: dict[str, str] = {
@@ -346,6 +366,16 @@ _VI_POST_TERM_FIXES: list[tuple[str, str]] = [
     (r"\b([A-Za-zÀ-ỹĐđ]{2,18})-(?:san|chan|kun|sama)\b", r"\1"),
     (r"\bthành\s+phố\s+ma\s+thuật\b", "Ma Đô"),
     (r"\bKý\s+chủ\s+tốt\b", "Vâng, ký chủ"),
+    (r"\bJiang\s+Xian\b", "Giang Hiển"),
+    (r"\bQing\s*wan\b", "Thanh Uyển"),
+    (r"\bGiáo\s+sư\s+Qingwan\b", "Giáo sư Thanh Uyển"),
+    (r"\bsự\s+xa\s+lánh\b", "quá trình biến dị"),
+    (r"\bSự\s+xa\s+lánh\b", "Quá trình biến dị"),
+    (r"\bmột\s+cái\s+cây\b", "vãi chưởng thật"),
+    (r"\bViên\s+đá\s+Sức\s+mạnh\b", "viên đá năng lượng"),
+    (r"\bcơ\s+thể\s+dựa\s+trên\s+carbon\b", "cơ thể phàm trần"),
+    (r"\bchất\s+lỏng\s+di\s+truyền\s+gần\s+như\s+năng\s+lượng\s+cao\b", "dung dịch gen siêu năng lượng tinh khiết"),
+    (r"\bquái\s+vật\s+ngoài\s+hành\s+tinh\b", "dị thú ngoài hành tinh"),
 ]
 
 _HARD_MODERN_ERA_MARKERS_RE = re.compile(
@@ -372,12 +402,24 @@ _MODERN_LOANWORDS_ALLOW = {
 }
 
 _PINYIN_LEAK_TOKENS = {
-    "su", "yuan", "qing", "chang", "zifu", "haoran", "zhenwu", "wanluo", "lauro", "niancha",
-    "youfen", "tayou", "hongxinyu", "zangjinlu", "zongwen", "mowan", "mowanji", "nuobing",
-    "bingnuo", "nuo", "piaoyang", "ruilida", "yu", "xu", "wu", "luo", "liu", "zhou", "zhao",
+    "su", "yuan", "qing", "qingwan", "jiang", "xian", "chang", "zifu", "haoran", "zhenwu", "wanluo",
+    "lauro", "niancha", "youfen", "tayou", "hongxinyu", "zangjinlu", "zongwen", "mowan", "mowanji",
+    "nuobing", "bingnuo", "nuo", "piaoyang", "ruilida", "yu", "xu", "wu", "luo", "liu", "zhou", "zhao",
     "zhang", "xiao", "shen", "feng", "jia", "shou", "dushuang", "ranchachu", "ranbaoheidao",
     "lanzhou", "tang", "chen", "lin", "guo", "gao", "han", "yang", "ruoxing", "xueer",
 }
+
+_HOSTILE_DIALOGUE_VI_RE = re.compile(
+    r"\b(?:lũ\s+khốn|bọn\s+khốn|tạp\s+chủng|sâu\s+bọ|bọ\s+ngoài|quái\s+thú|dị\s+thú|"
+    r"xâm\s+lược|xâm\s+lăng|phá\s+hủy|hủy\s+diệt|nghiền\s+nát|tiêu\s+diệt|"
+    r"thánh\s+địa|giao\s+.{1,24}\s+ra|đừng\s+hòng|đừng\s+nghĩ\s+đến|cút|nộp\s+mạng|tha\s+(?:cho|mạng)|"
+    r"trả\s+giá|kẻ\s+thù|chúa\s+tể|lãnh\s+chúa|cạnh\s+tranh\s+với|nắm\s+quyền|tiếng\s+nói\s+cuối)\b",
+    re.IGNORECASE,
+)
+
+_HOSTILE_DIALOGUE_SRC_RE = re.compile(
+    r"(?:杂碎|虫子|交出|滚|放过|饶命|摧毁|别想走|死|杀|灭|蠢货|废物|领主|吞噬|压制|服从)"
+)
 
 _VI_VOWELS_STR = "aeiouyàáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ"
 _VI_INTERNAL_VCV_RE = re.compile(
@@ -497,12 +539,24 @@ def _expand_pure_zh_semantics(line: str) -> str:
     return s
 
 
-def _polish_vietnamese_cinema_line(text: str, genre: str, target_lang: str = "vi") -> str:
+def _polish_vietnamese_cinema_line(
+    text: str,
+    genre: str,
+    target_lang: str = "vi",
+    is_hostile: bool = False,
+) -> str:
     s = _collapse_word_loops((text or "").strip())
     if not (target_lang or "vi").lower().startswith("vi") or not s:
         return s
 
-    s = re.sub(r"^(?:Bản dịch|Lời thoại|Dịch|Nghĩa chuẩn)\s*[:：-]\s*", "", s, flags=re.IGNORECASE).strip()
+    # Strip any leaked LLM template prefixes (e.g. "Câu thuyết minh Tiếng Việt: ...", "Bản dịch: ...")
+    s = re.sub(
+        r"^(?:Câu\s+thuyết\s+minh(?:\s+Tiếng\s+Việt)?|Thuyết\s+minh(?:\s+Tiếng\s+Việt)?|"
+        r"Bản\s+dịch|Lời\s+thoại|Dịch|Nghĩa\s+(?:chuẩn|sát|tham\s+khảo)|Gợi\s+ý)\s*[:：-]+\s*",
+        "",
+        s,
+        flags=re.IGNORECASE,
+    ).strip()
     # Strip any stray [ROLE] tag that leaked inside spoken text
     m_role = _LEADING_ROLE_TAG_RE.match(s)
     if m_role and audio_speaker_analyzer.canonicalize_role_tag(m_role.group(1)):
@@ -510,17 +564,27 @@ def _polish_vietnamese_cinema_line(text: str, genre: str, target_lang: str = "vi
     if len(s) >= 2 and ((s[0] == '"' and s[-1] == '"') or (s[0] == "“" and s[-1] == "”")):
         s = s[1:-1].strip()
 
+    # Collapse weird elongated scream spellings like "Vânghhh", "Ahhh", "Ohhhh" so TTS never spells letters!
+    s = re.sub(r"\b(vâng|ừ|à|á|ô|ơ|a|hả|ôi)(h{2,}|[aeiouàáảãạ]{2,})\b", r"\1", s, flags=re.IGNORECASE)
+    s = re.sub(r"\b([a-zA-ZÀ-ỹĐđ]{1,8}?)h{2,}\b", r"\1", s)
+
     for pat, rep in _VI_POST_TERM_FIXES:
         s = re.sub(pat, rep, s, flags=re.IGNORECASE)
+
+    # Hostile / combat / villain pronoun guard: NEVER address mortal enemies as friendly "bạn"!
+    if is_hostile or _HOSTILE_DIALOGUE_VI_RE.search(s):
+        s = re.sub(r"\bcác\s+bạn\b", "các ngươi", s, flags=re.IGNORECASE)
+        s = re.sub(r"(?<!người )(?<!kết )(?<!tình )\bbạn\b(?!\s+bè)(?!\s+thân)(?!\s+học)", "ngươi", s, flags=re.IGNORECASE)
 
     if genre == "modern_cn":
         s = re.sub(r"\bLão phu\b", "Ông chủ", s)
         s = re.sub(r"\blão phu\b", "ông chủ", s)
-        s = re.sub(r"\bNgươi\b", "Anh", s)
-        s = re.sub(r"\bngươi\b", "anh", s)
-        s = re.sub(r"\bbản tọa\b", "tôi", s, flags=re.IGNORECASE)
-        s = re.sub(r"\btại hạ\b", "tôi", s, flags=re.IGNORECASE)
-        s = re.sub(r"\bcác hạ\b", "anh", s, flags=re.IGNORECASE)
+        if not (is_hostile or _HOSTILE_DIALOGUE_VI_RE.search(s)):
+            s = re.sub(r"\bNgươi\b", "Anh", s)
+            s = re.sub(r"\bngươi\b", "anh", s)
+            s = re.sub(r"\bbản tọa\b", "tôi", s, flags=re.IGNORECASE)
+            s = re.sub(r"\btại hạ\b", "tôi", s, flags=re.IGNORECASE)
+            s = re.sub(r"\bcác hạ\b", "anh", s, flags=re.IGNORECASE)
         s = re.sub(r"\bnhân dân tệ\b", "tệ", s, flags=re.IGNORECASE)
     elif genre == "ancient_cn":
         s = re.sub(r"\bCha,\s*ngươi\b", "Cha ơi, người", s)
@@ -528,8 +592,9 @@ def _polish_vietnamese_cinema_line(text: str, genre: str, target_lang: str = "vi
         s = re.sub(r"\bMẹ,\s*ngươi\b", "Mẹ ơi, người", s)
         s = re.sub(r"\bMẫu thân,\s*ngươi\b", "Mẫu thân, người", s)
     else:
-        s = re.sub(r"\btao\b", "tôi", s)
-        s = re.sub(r"\bTao\b", "Tôi", s)
+        if not (is_hostile or _HOSTILE_DIALOGUE_VI_RE.search(s)):
+            s = re.sub(r"\btao\b", "tôi", s)
+            s = re.sub(r"\bTao\b", "Tôi", s)
 
     s = re.sub(r"\s+", " ", s).strip()
     if s and s[0].islower():
@@ -1017,7 +1082,7 @@ def _extract_character_bible(
     sig = hashlib.sha256(
         json.dumps(
             {
-                "v": 15,
+                "v": 16,
                 "eng": engine_sig,
                 "g": genre,
                 "n": len(cleaned_inputs),
@@ -1026,7 +1091,7 @@ def _extract_character_bible(
             ensure_ascii=False,
         ).encode("utf-8")
     ).hexdigest()[:20]
-    bible_path = os.path.join(cache_dir, f"char_bible_v15_{sig}.txt")
+    bible_path = os.path.join(cache_dir, f"char_bible_v16_{sig}.txt")
     if os.path.exists(bible_path):
         try:
             cached = open(bible_path, "r", encoding="utf-8").read().strip()
@@ -1037,34 +1102,33 @@ def _extract_character_bible(
 
     picked: list[str] = []
     seen = set()
-    for idx in range(min(16, len(cleaned_inputs))):
+    for idx in range(min(14, len(cleaned_inputs))):
         t = cleaned_inputs[idx]
-        if t and idx not in seen:
+        if t and idx not in seen and not is_pure_vocalization_source(t):
             seen.add(idx)
             anc = nmt_anchors[idx] if idx < len(nmt_anchors) else ""
             picked.append(f"({idx + 1}) {t} | {anc}")
     for idx, t in enumerate(cleaned_inputs):
-        if idx in seen or not t:
+        if idx in seen or not t or is_pure_vocalization_source(t):
             continue
         if _CHAR_CLUE_RE.search(t):
             seen.add(idx)
             anc = nmt_anchors[idx] if idx < len(nmt_anchors) else ""
             picked.append(f"({idx + 1}) {t} | {anc}")
-            if len(picked) >= 26:
+            if len(picked) >= 22:
                 break
 
     if not picked:
         return ""
 
     sys_bible = (
-        "Bạn là Biên dịch viên Thuyết minh phim chuyên nghiệp Việt Nam. Đọc nhanh các câu thoại mẫu kèm bản dịch sát nghĩa "
-        "và tóm tắt NGẮN GỌN tối đa 5 dòng:\n"
-        "- Bối cảnh phim (Hiện đại đời thường / Nhật-Hàn / Khoa huyễn hệ thống / Cổ trang tiên hiệp).\n"
-        "- Từng nhân vật chính: Tên chuẩn (Hán-Việt cho phim Trung, bỏ hậu tố -san/-chan cho phim Nhật), Giới tính, Quan hệ (vợ-chồng, bạn bè, cha-mẹ-con, ký chủ-hệ thống, sư tỷ-đệ) và cặp xưng hô tự nhiên.\n"
-        "- CẤM đề xuất 'tớ', 'mình', 'các bạn', 'ta', 'ngươi' cho người lớn trong phim hiện đại."
+        "Bạn là Đạo diễn Kịch bản Thuyết minh phim Việt Nam. Đọc nhanh các câu thoại và tóm tắt NGẮN GỌN tối đa 4 dòng:\n"
+        "- Thể loại & bối cảnh.\n"
+        "- Nhân vật chính (tên chuẩn Hán-Việt cho phim Trung, bỏ -san/-chan cho phim Nhật) & quan hệ.\n"
+        "- Xưng hô chuẩn: Đồng đội/Gia đình dùng `tôi/anh/em/ông/cô`; Kẻ thù/Phản diện/Quái vật đối đầu BẮT BUỘC dùng `ta - ngươi` hoặc `tao - mày` (TUYỆT ĐỐI CẤM 'bạn' với kẻ thù!)."
     )
-    user_bible = "Lời thoại mẫu:\n" + "\n".join(picked[:22])
-    bible_txt = run_prompt_fn(sys_bible, user_bible, 200).strip()
+    user_bible = "Thoại mẫu:\n" + "\n".join(picked[:18])
+    bible_txt = run_prompt_fn(sys_bible, user_bible, 160).strip()
 
     if bible_txt:
         try:
@@ -1079,49 +1143,44 @@ def _build_narration_system_prompt(genre: str, char_bible: str) -> str:
     bible_section = f"\nHỒ SƠ BỐI CẢNH & NHÂN VẬT:\n{char_bible}\n" if char_bible else ""
     if genre == "ancient_cn":
         tone_line = (
-            "Thể loại Cổ trang/Tiên hiệp: dùng Hán-Việt tự nhiên dễ nghe; đúng vai vế (cha/mẹ-con, sư phụ/trưởng lão-đệ tử), "
-            "CHỈ dùng 'ta - ngươi' khi đối đầu kẻ địch."
+            "Thể loại Cổ trang/Tiên hiệp: dùng Hán-Việt hào sảng; đúng vai vế (cha/mẹ-con, sư phụ-đệ tử), "
+            "đối đầu kẻ địch dùng 'ta - ngươi'."
         )
     elif genre == "modern_cn":
         tone_line = (
-            "Thể loại Hiện đại/Đô thị/Hệ thống Trung Quốc: dùng xưng hô đời thực (tôi/anh/em/con/ông/bà/cô/chú), "
-            "TUYỆT ĐỐI CẤM 'ngươi', 'ta', 'lão phu', 'tại hạ', 'tớ', 'mình', 'các bạn' cho người hiện đại. "
-            "Từ chuẩn: 宿主=ký chủ (KHÔNG dịch chủ nhà), 系统=hệ thống, 签到=điểm danh, 绑定=liên kết, 江城=Giang Thành, 魔都=Ma Đô, 别吵了=đừng làm ồn nữa."
+            "Thể loại Hiện đại/Khoa huyễn/Hệ thống Trung Quốc:\n"
+            "- Phân biệt rõ phe: Đồng đội/Gia đình/Giáo sư dùng `tôi/anh/em/ông/cô/cậu`; "
+            "KẺ THÙ / QUÁI THÚ / ĐE DỌA / ĐẤU ĐÁ dùng `ta - ngươi` hoặc `tao - mày`, giọng đanh thép kịch tính "
+            "(TUYỆT ĐỐI CẤM dùng 'bạn' giữa kẻ thù với nhau!).\n"
+            "- Thuật ngữ: 宿主=ký chủ, 系统=hệ thống, 异化=biến dị, 异兽=dị thú, 碳基=cơ thể phàm trần, 一种植物=vãi chưởng, 江城=Giang Thành, 魔都=Ma Đô."
         )
     elif genre == "ja_cinema":
         return (
-            "Bạn là Biên dịch viên Thuyết minh phim Nhật Bản sang Tiếng Việt chuẩn xác từng từ.\n"
+            "Bạn là Đạo diễn Biên dịch Thuyết minh phim Nhật Bản sang Tiếng Việt giàu cảm xúc.\n"
             f"{bible_section}\n"
-            "NHIỆM VỤ: Dịch TRỰC TIẾP từ câu `Gốc` tiếng Nhật sang lời THUYẾT MINH Tiếng Việt tự nhiên, sát từng chữ (chỉ tham khảo `Gợi ý` để kiểm tra danh từ/số đếm — TUYỆT ĐỐI KHÔNG chép nguyên văn kiểu dịch máy khô cứng của Google Dịch!).\n"
-            "QUY TẮC BẮT BUỘC CHO TIẾNG NHẬT:\n"
-            "1. DỊCH CHUẨN KHẨU NGỮ NHẬT (CẤM dịch bậy theo tiếng Anh):\n"
-            "   - `同窓会` = buổi họp lớp (KHÔNG dịch 'hội đồng lớp'); `サークル` = câu lạc bộ (KHÔNG dịch 'vòng tròn'!);\n"
-            "   - `もう違うって / 違うってば` = Không phải đâu! / Đã bảo không phải rồi mà! (KHÔNG dịch 'không phải trường hợp' hay 'không còn giống nhau'!);\n"
-            "   - `もう聞いてないんだから` = Thật là, chẳng chịu nghe gì cả! (KHÔNG dịch 'chưa nhận tin tức' hay 'bởi vì bạn...');\n"
-            "   - `いいじゃん` = Hay quá còn gì! / Tuyệt quá! / Được đấy chứ!;\n"
-            "   - `行ってきます / 行ってきまーす` = Em đi đây! / Tôi đi đây! (KHÔNG dịch 'tôi sẽ đi'!);\n"
-            "   - `やばい` = Chết thật! / Nguy to rồi! / Đỉnh quá! (tùy cảnh, KHÔNG lặp 'nguy hiểm nguy hiểm');\n"
-            "   - `スノボ` = trượt tuyết; `チャラい` = ăn chơi/màu mè; `合宿` = chuyến dã ngoại/tập huấn; `旦那さん` = chồng; `美味しそう` = trông ngon quá; `〜だっけ` = ...phải không nhỉ?; `〜ってば` = đã bảo... rồi mà!.\n"
-            "2. XƯNG HÔ TỰ NHIÊN THEO MẠCH CẢNH: Đọc kỹ các câu trước & sau để dùng đúng `anh - em` (vợ chồng/người yêu), `cậu - tôi` / `anh - em` (bạn bè) — TUYỆT ĐỐI KHÔNG dùng 'bạn - tôi' cứng nhắc hay 'ngươi'/'ta', bỏ hậu tố `-san/-chan/-kun` (Momo-chan -> Momo, Takeda-san -> anh Takeda). Giữ đúng chủ ngữ (AI đang nói với AI), KHÔNG tự bịa chủ ngữ sai!\n"
-            "3. THUẦN VIỆT 100%, ĐỊNH DẠNG DUY NHẤT: `[1] Câu thuyết minh Tiếng Việt` ... `[N] Câu thuyết minh Tiếng Việt`. Không nhãn vai, không giải thích thêm."
+            "NHIỆM VỤ: Dịch TRỰC TIẾP từ câu `Gốc` tiếng Nhật sang lời THUYẾT MINH Tiếng Việt tự nhiên, súc tích, giàu ngữ điệu (KHÔNG chép kiểu máy móc của Google Dịch).\n"
+            "QUY TẮC BẮT BUỘC:\n"
+            "1. KHẨU NGỮ NHẬT CHUẨN: `同窓会`=họp lớp, `サークル`=câu lạc bộ, `もう違うって`=Đã bảo không phải rồi mà!, `もう聞いてないんだから`=Thật là, chẳng chịu nghe gì cả!, `いいじゃん`=Hay quá còn gì!, `行ってきます`=Em/Tôi đi đây!, `やばい`=Chết thật!/Nguy to rồi!.\n"
+            "2. XƯNG HÔ TỰ NHIÊN: vợ chồng `anh-em`, bạn bè `cậu-tôi`, kẻ thù `ngươi-ta/mày-tao` — CẤM dùng 'bạn-tôi' cứng nhắc, bỏ hậu tố `-san/-chan/-kun`.\n"
+            "3. XUẤT ĐÚNG MẪU: mỗi dòng chỉ ghi `[1] ...` đến `[N] ...` (KHÔNG viết chữ 'Câu thuyết minh:' hay nhãn vai)."
         )
     else:
         tone_line = (
-            "Thể loại Phim Quốc tế (Hàn/Âu Mỹ): thuyết minh Tiếng Việt đời thường tự nhiên, sát nghĩa từng câu thoại, "
-            "đúng quan hệ (vợ-chồng: anh/em, bạn bè: cậu/tôi hoặc anh/em, cha mẹ-con). CẤM 'ngươi', 'ta'."
+            "Thể loại Phim Quốc tế (Hàn/Âu Mỹ): thuyết minh Tiếng Việt tự nhiên, súc tích, giàu cảm xúc điện ảnh; "
+            "đúng quan hệ (vợ-chồng: anh/em, bạn bè: cậu/tôi, kẻ thù đe dọa: mày/tao hoặc ngươi/ta — CẤM dùng 'bạn' với kẻ thù!)."
         )
 
     return (
-        "Bạn là Biên tập viên Thuyết minh phim Việt Nam chuẩn xác từng từ.\n"
+        "Bạn là Đạo diễn Biên dịch Thuyết minh phim Việt Nam chuyên nghiệp.\n"
         f"{tone_line}{bible_section}\n"
-        "NHIỆM VỤ: Mỗi mục gồm `Gốc` (thoại gốc) và `Nghĩa sát` (bản dịch bám sát từ vựng & con số). "
-        "Hãy biên tập thành lời THUYẾT MINH Tiếng Việt 100% CHÍNH XÁC TỪNG TỪ, trôi chảy dễ đọc thành tiếng.\n"
-        "QUY TẮC TUYỆT ĐỐI:\n"
-        "1. TRUNG THÀNH 100% Ý NGHĨA & CON SỐ: Bám sát `Nghĩa sát` kết hợp `Gốc` — KHÔNG bịa thêm ý, KHÔNG bỏ sót ý, KHÔNG đổi sai chủ ngữ (ai nói với ai giữ nguyên!).\n"
-        "2. QUY ĐỔI SỐ ĐẾM TRUNG QUỐC CHUẨN 100%: 1万=1 vạn (10 nghìn), 1亿=100 triệu (TUYỆT ĐỐI KHÔNG dịch 1亿 thành 1 tỷ!), 10亿=1 tỷ. Giữ chính xác mọi con số, giờ giấc.\n"
-        "3. THUẦN VIỆT 100% ĐỂ ĐỌC THUYẾT MINH: KHÔNG để sót chữ Hán, Kana, Pinyin, tiếng Anh (EMP=xung điện từ, Ding=Ting, Uh=Ừ). Tên riêng Trung Quốc dùng chuẩn Hán-Việt (若星=Nhược Tinh, 雪儿=Tuyết Nhi, 大长老=Đại trưởng lão).\n"
-        "4. ĐỊNH DẠNG XUẤT DUY NHẤT: `[1] Câu thuyết minh Tiếng Việt` ... `[N] Câu thuyết minh Tiếng Việt`. "
-        "KHÔNG thêm nhãn vai [NAM]/[NỮ], KHÔNG gộp dòng, KHÔNG bỏ dòng, KHÔNG giải thích thêm."
+        "NHIỆM VỤ: Viết lại lời THUYẾT MINH Tiếng Việt 100% tự nhiên, súc tích gọn gàng (khoảng 8–18 chữ mỗi câu để đọc khớp nhịp phim), giàu cảm xúc & giữ nguyên ý + số đếm.\n"
+        "QUY TẮC BẮT BUỘC:\n"
+        "1. ĐỌC KỸ `Gốc` VÀ MẠCH TRUYỆN: KHÔNG chép máy móc `Tham khảo` nếu nó dịch ngô nghê (ví dụ dùng 'bạn' với kẻ thù, 'Sự xa lánh', 'cái cây', Pinyin).\n"
+        "2. SỐ ĐẾM & TÊN RIÊNG CHUẨN: 1万=1 vạn, 1亿=100 triệu, 10亿=1 tỷ. Tên Trung dùng 100% Hán-Việt (江显=Giang Hiển, 清婉=Thanh Uyển, 若星=Nhược Tinh), CẤM để sót Pinyin/chữ Hán.\n"
+        "3. TIẾNG HÉT THUẦN TÚY (ví dụ 啊啊啊, 呀啊啊啊): chỉ xuất đúng `(Giữ tiếng gốc)` để giữ tiếng hét thật của diễn viên.\n"
+        "4. ĐỊNH DẠNG XUẤT DUY NHẤT (TUYỆT ĐỐI KHÔNG lặp lại tiêu đề hay chữ 'Câu thuyết minh'):\n"
+        "[1] Chuyện gì xảy ra với Giang Hiển vậy?\n"
+        "[2] Giao viên đá năng lượng ra đây, ta sẽ tha mạng cho bọn nhân loại!"
     )
 
 
@@ -1270,9 +1329,20 @@ def translate_cinema_lines_with_roles(
                     for orig_i, val in pairs:
                         nmt_anchors[orig_i] = val
 
-    # ---------------- Choose AI Director Engine: Cloud Pro API vs Local Pro 14B/8B MLX ----------------
+    # ---------------- Choose AI Director Engine: Cloud Pro API (UI key OR server env key) vs Local MLX ----------------
     prov_clean = (ai_provider or "local").strip().lower()
-    use_cloud_ai = prov_clean in ("gemini", "openai", "deepseek") and bool((ai_api_key or "").strip())
+    env_key_map = {
+        "gemini": os.environ.get("VOXLY_GEMINI_API_KEY", "").strip() or os.environ.get("GEMINI_API_KEY", "").strip(),
+        "deepseek": os.environ.get("VOXLY_DEEPSEEK_API_KEY", "").strip() or os.environ.get("DEEPSEEK_API_KEY", "").strip(),
+        "openai": os.environ.get("VOXLY_OPENAI_API_KEY", "").strip() or os.environ.get("OPENAI_API_KEY", "").strip(),
+    }
+    eff_api_key = (ai_api_key or "").strip() or env_key_map.get(prov_clean, "")
+    # Optional commercial server default: if UI is left on 'local' AND operator explicitly sets VOXLY_SERVER_DEFAULT_PROVIDER
+    srv_def_prov = os.environ.get("VOXLY_SERVER_DEFAULT_PROVIDER", "").strip().lower()
+    if prov_clean == "local" and srv_def_prov in env_key_map and env_key_map[srv_def_prov]:
+        prov_clean = srv_def_prov
+        eff_api_key = env_key_map[srv_def_prov]
+    use_cloud_ai = prov_clean in ("gemini", "openai", "deepseek") and bool(eff_api_key)
 
     def _execute_director_pipeline(
         run_prompt_fn: Callable[[str, str, int], str],
@@ -1376,7 +1446,7 @@ def translate_cinema_lines_with_roles(
             q_sig = hashlib.sha256(
                 json.dumps(
                     {
-                        "v": 17,
+                        "v": 18,
                         "eng": engine_sig,
                         "g": genre,
                         "bh": bible_hash,
@@ -1387,7 +1457,7 @@ def translate_cinema_lines_with_roles(
                     ensure_ascii=False,
                 ).encode("utf-8")
             ).hexdigest()[:20]
-            q_cache_file = os.path.join(cache_dir, f"tr_nar_v17_{q_sig}.json")
+            q_cache_file = os.path.join(cache_dir, f"tr_nar_v18_{q_sig}.json")
 
             if os.path.exists(q_cache_file):
                 try:
@@ -1410,7 +1480,7 @@ def translate_cinema_lines_with_roles(
             if ctx_pairs:
                 ctx_lines = "\n".join(f'- "{s0}" => "{t0}"' for s0, t0 in ctx_pairs)
                 ctx_block = (
-                    "2 câu thoại ngay trước đó (CHỈ để nắm mạch truyện & thống nhất xưng hô, KHÔNG dịch lại):\n"
+                    "2 câu ngay trước (chỉ để thống nhất xưng hô, KHÔNG dịch lại):\n"
                     f"{ctx_lines}\n\n"
                 )
 
@@ -1418,18 +1488,18 @@ def translate_cinema_lines_with_roles(
             if end_idx < total_lines:
                 lookahead = f'\n\n(Câu tiếp theo để nắm ngữ cảnh, KHÔNG dịch: "{cleaned_inputs[end_idx]}")'
 
-            ref_lbl = "Gợi ý" if genre == "ja_cinema" else "Nghĩa sát"
+            ref_lbl = "Gợi ý" if genre == "ja_cinema" else "Tham khảo"
             numbered_in = "\n".join(
-                f"[{k + 1}] Gốc: {b_srcs[k]}\n    {ref_lbl}: {b_ancs[k]}"
+                f"[{k + 1}] {b_srcs[k]} ({ref_lbl}: {b_ancs[k]})"
                 for k in range(len(b_srcs))
             )
             user_msg = (
                 f"{ctx_block}"
-                f"Hãy biên dịch thuyết minh chuẩn xác từng từ cho đúng {len(b_srcs)} câu sau sang 100% Tiếng Việt tự nhiên "
-                f"(xuất đúng dạng `[1] ...` đến `[{len(b_srcs)}] ...`, KHÔNG thêm nhãn vai):\n{numbered_in}{lookahead}"
+                f"Dịch thuyết minh {len(b_srcs)} câu sau sang Tiếng Việt gọn, tự nhiên, đúng xưng hô kịch tính "
+                f"(xuất đúng `[1] ...` đến `[{len(b_srcs)}] ...`):\n{numbered_in}{lookahead}"
             )
-            est_toks = max(720, sum(len(x) for x in b_ancs) * 2 + len(b_srcs) * 26 + 300)
-            raw_out = _call_with_resilience(sys_msg, user_msg, min(6400, est_toks), f"đợt {b_idx}/{total_batches}")
+            est_toks = max(620, sum(len(x) for x in b_ancs) + len(b_srcs) * 22 + 220)
+            raw_out = _call_with_resilience(sys_msg, user_msg, min(5200, est_toks), f"đợt {b_idx}/{total_batches}")
 
             def _parse_batch_lines(raw_text_in: str) -> dict[int, str]:
                 p_map: dict[int, str] = {}
@@ -1446,7 +1516,13 @@ def translate_cinema_lines_with_roles(
                     m_r = _LEADING_ROLE_TAG_RE.match(rest)
                     if m_r and audio_speaker_analyzer.canonicalize_role_tag(m_r.group(1)):
                         rest = m_r.group(2).strip()
-                    cand_txt = _polish_vietnamese_cinema_line(rest, genre=genre, target_lang=target_lang)
+                    line_hostile = bool(_HOSTILE_DIALOGUE_SRC_RE.search(b_srcs[k_i]))
+                    cand_txt = _polish_vietnamese_cinema_line(
+                        rest,
+                        genre=genre,
+                        target_lang=target_lang,
+                        is_hostile=line_hostile,
+                    )
                     anc_len = max(14, len(b_ancs[k_i]))
                     if (
                         cand_txt
@@ -1460,7 +1536,7 @@ def translate_cinema_lines_with_roles(
             # If Cloud AI refused/returned <50% of cues (e.g. safety filter on mature drama), auto-heal via fallback!
             if fallback_prompt_fn is not None and len(parsed_map) < max(1, len(b_srcs) // 2) and not prefer_fallback_rest:
                 try:
-                    fb_raw = fallback_prompt_fn(sys_msg, user_msg, min(4096, est_toks))
+                    fb_raw = fallback_prompt_fn(sys_msg, user_msg, min(3600, est_toks))
                     fb_map = _parse_batch_lines(fb_raw)
                     for k_f, v_f in fb_map.items():
                         if k_f not in parsed_map:
@@ -1472,14 +1548,22 @@ def translate_cinema_lines_with_roles(
 
             final_texts: list[str] = []
             for k in range(len(b_srcs)):
-                if k in parsed_map:
+                line_hostile = bool(_HOSTILE_DIALOGUE_SRC_RE.search(b_srcs[k]))
+                if is_pure_vocalization_source(b_srcs[k]):
+                    chosen = "(Giữ tiếng gốc)"
+                elif k in parsed_map:
                     chosen = parsed_map[k]
                 else:
                     bare_s = b_srcs[k].strip().rstrip("。！？!?.，, ")
                     if is_zh_source and bare_s in _ZH_EXACT_SHORT_UTTERANCES_VI:
                         chosen = _ZH_EXACT_SHORT_UTTERANCES_VI[bare_s]
                     else:
-                        chosen = b_ancs[k]
+                        chosen = _polish_vietnamese_cinema_line(
+                            b_ancs[k],
+                            genre=genre,
+                            target_lang=target_lang,
+                            is_hostile=line_hostile,
+                        )
 
                 # Guardrail: fix classic Chinese 1亿 (100 million) -> '1 tỷ' hallucination + 宿主 -> 'chủ nhà'
                 if is_zh_source:
@@ -1494,14 +1578,14 @@ def translate_cinema_lines_with_roles(
                         chosen = "Đã bảo không phải rồi mà!"
                     if "行ってきます" in b_srcs[k] and re.search(r"\btôi\s+sẽ\s+đi\b", chosen, flags=re.IGNORECASE):
                         chosen = re.sub(r"\btôi\s+sẽ\s+đi\b", "tôi đi đây", chosen, flags=re.IGNORECASE)
-                if chosen and chosen[0].islower():
+                if chosen and chosen[0].islower() and not chosen.startswith("(Giữ"):
                     chosen = chosen[0].upper() + chosen[1:]
 
-                # Repair ANY foreign leak OR archaic 'ngươi' in modern_cn
-                if genre == "modern_cn" and _ARCHAIC_NGUOI_RE.search(chosen):
-                    chosen = _polish_vietnamese_cinema_line(chosen, genre="modern_cn", target_lang=target_lang)
+                # Repair ANY foreign leak OR archaic 'ngươi' in non-hostile modern_cn
+                if genre == "modern_cn" and _ARCHAIC_NGUOI_RE.search(chosen) and not (line_hostile or _HOSTILE_DIALOGUE_VI_RE.search(chosen)):
+                    chosen = _polish_vietnamese_cinema_line(chosen, genre="modern_cn", target_lang=target_lang, is_hostile=False)
 
-                leaks = find_foreign_leaks_in_vi(chosen, genre=genre, is_cjk_source=is_cjk_source)
+                leaks = [] if chosen == "(Giữ tiếng gốc)" else find_foreign_leaks_in_vi(chosen, genre=genre, is_cjk_source=is_cjk_source)
                 needs_hard_repair = bool(leaks) and (
                     "CJK_OR_NON_LATIN" in leaks
                     or len(leaks) >= 2
@@ -1509,22 +1593,23 @@ def translate_cinema_lines_with_roles(
                 )
                 if needs_hard_repair:
                     _check_not_cancelled(my_job_gen)
-                    anc_leaks = find_foreign_leaks_in_vi(b_ancs[k], genre=genre, is_cjk_source=is_cjk_source)
-                    if not anc_leaks and b_ancs[k] and not cjk_leak_re.search(b_ancs[k]):
-                        chosen = b_ancs[k]
+                    anc_clean = _polish_vietnamese_cinema_line(b_ancs[k], genre=genre, target_lang=target_lang, is_hostile=line_hostile)
+                    anc_leaks = find_foreign_leaks_in_vi(anc_clean, genre=genre, is_cjk_source=is_cjk_source)
+                    if not anc_leaks and anc_clean and not cjk_leak_re.search(anc_clean):
+                        chosen = anc_clean
                     else:
                         fix_prompt = (
                             f"Câu gốc: {b_srcs[k]}\n"
-                            f"Nghĩa sát: {b_ancs[k]}\n"
+                            f"Nghĩa sát: {anc_clean}\n"
                             f"Bản nháp bị sót từ ngoại lai ({', '.join(leaks[:5])}): {chosen}\n"
-                            f"Hãy viết lại 1 câu thuyết minh hoàn chỉnh 100% Tiếng Việt chuẩn xác từng từ, "
+                            f"Hãy viết lại 1 câu thuyết minh hoàn chỉnh 100% Tiếng Việt gọn gàng, "
                             f"TUYỆT ĐỐI KHÔNG chứa từ {', '.join(leaks[:5])} hay chữ Hán/Pinyin (chỉ xuất duy nhất câu dịch):"
                         )
                         try:
                             fix_out = _call_with_resilience(sys_msg, fix_prompt, 220, f"sửa từ câu {start_idx + k + 1}")
                             fix_first = next((l.strip() for l in fix_out.splitlines() if l.strip()), "")
                             fix_first = re.sub(r"^\s*(?:\[\d+\]|\d+[.):])\s*", "", fix_first)
-                            fix_clean = _polish_vietnamese_cinema_line(fix_first, genre=genre, target_lang=target_lang)
+                            fix_clean = _polish_vietnamese_cinema_line(fix_first, genre=genre, target_lang=target_lang, is_hostile=line_hostile)
                             if fix_clean and not cjk_leak_re.search(fix_clean):
                                 if len(find_foreign_leaks_in_vi(fix_clean, genre=genre, is_cjk_source=is_cjk_source)) < len(leaks):
                                     chosen = fix_clean
@@ -1535,7 +1620,8 @@ def translate_cinema_lines_with_roles(
 
                 results_txt[start_idx + k] = chosen
                 final_texts.append(chosen)
-                prev_context.append((b_srcs[k], chosen))
+                if chosen != "(Giữ tiếng gốc)":
+                    prev_context.append((b_srcs[k], chosen))
 
             try:
                 with open(q_cache_file, "w", encoding="utf-8") as qf:
@@ -1561,7 +1647,7 @@ def translate_cinema_lines_with_roles(
         mdl_lbl = (ai_model or ("gemini-3.8-flash" if prov_clean == "gemini" else ("deepseek-chat" if prov_clean == "deepseek" else "gpt-4o-mini"))).strip()
         if prov_clean == "gemini" and mdl_lbl in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
             mdl_lbl = "gemini-3.8-flash"
-        cloud_batch_sz = 36
+        cloud_batch_sz = 42 if prov_clean == "gemini" else 36
 
         def _lazy_local_mlx_fallback(s_m: str, u_m: str, mt: int) -> str:
             if not _can_use_mlx_cinema_llm():
@@ -1576,7 +1662,7 @@ def translate_cinema_lines_with_roles(
         return _execute_director_pipeline(
             run_prompt_fn=lambda s_m, u_m, mt: _run_cloud_llm_prompt(
                 prov_clean,
-                ai_api_key,
+                eff_api_key,
                 mdl_lbl,
                 s_m,
                 u_m,
@@ -1599,7 +1685,7 @@ def translate_cinema_lines_with_roles(
                 return _execute_director_pipeline(
                     run_prompt_fn=lambda s_m, u_m, mt: _run_mlx_prompt(model, tokenizer, sampler, s_m, u_m, max_tokens=mt),
                     engine_sig=f"mlx:{loaded_mid}",
-                    batch_size=(12 if want_14b else 16),
+                    batch_size=(18 if want_14b else 26),
                 )
 
     if progress_cb is not None:
