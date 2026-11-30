@@ -1,0 +1,13 @@
+FROM node:20-slim
+
+WORKDIR /app
+
+ENV VOXLY_LICENSE_SERVER_ONLY=1
+ENV PORT=3000
+
+COPY package*.json ./
+RUN npm install --omit=dev
+
+COPY server.js license_manager.js license_client_ui.js quota_and_i18n.js app.js studio_pro.js dubbing_studio.js mammoth.browser.min.js index.html style.css logo-voxly.png favicon.png ./
+
+CMD ["node", "server.js"]

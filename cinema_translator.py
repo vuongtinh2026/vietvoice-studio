@@ -18,6 +18,7 @@ import json
 import os
 import platform
 import re
+import tempfile
 import threading
 import time
 import urllib.error
@@ -1246,7 +1247,7 @@ def translate_cinema_lines_with_roles(
 
     my_job_gen = get_active_translation_gen()
 
-    cache_dir = os.path.join("/tmp", "voxly_dub_sessions")
+    cache_dir = os.path.join(tempfile.gettempdir(), "voxly_dub_sessions")
     os.makedirs(cache_dir, exist_ok=True)
 
     # ---------------- Fast NMT Baseline (safety anchor + non-VI target fallback) ----------------

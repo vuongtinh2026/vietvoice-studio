@@ -55,7 +55,11 @@ def get_dub_live_progress() -> dict:
 
 
 def resolve_ffprobe(ffmpeg_bin: str = "ffmpeg") -> str:
-    sibling = os.path.join(os.path.dirname(ffmpeg_bin), "ffprobe")
+    env_fp = (os.environ.get("VOXLY_FFPROBE_BIN") or "").strip()
+    if env_fp and os.path.exists(env_fp):
+        return env_fp
+    exe_ext = ".exe" if os.name == "nt" else ""
+    sibling = os.path.join(os.path.dirname(ffmpeg_bin), f"ffprobe{exe_ext}")
     if os.path.exists(sibling):
         return sibling
     found = shutil.which("ffprobe")
@@ -218,23 +222,24 @@ def trim_media_clip(
                     os.replace(tmp_out, out_clip_path)
                     return out_clip_path
 
-            # Frame-accurate Apple Silicon hardware VideoToolbox H.264
-            hw_cmd = [
-                ffmpeg_bin, "-nostdin", "-y",
-                *seek_args,
-                "-i", media_path,
-                *dur_args,
-                "-map", "0:v:0",
-                "-map", "0:a:0?",
-                "-c:v", "h264_videotoolbox", "-q:v", "64", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-                "-movflags", "+faststart",
-                tmp_out,
-            ]
-            p_hw = subprocess.run(hw_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=max(240, timeout_sec))
-            if p_hw.returncode == 0 and os.path.exists(tmp_out) and os.path.getsize(tmp_out) > 1000:
-                os.replace(tmp_out, out_clip_path)
-                return out_clip_path
+            # Frame-accurate Apple Silicon hardware VideoToolbox H.264 (macOS only)
+            if os.name == "posix" and os.uname().sysname == "Darwin":
+                hw_cmd = [
+                    ffmpeg_bin, "-nostdin", "-y",
+                    *seek_args,
+                    "-i", media_path,
+                    *dur_args,
+                    "-map", "0:v:0",
+                    "-map", "0:a:0?",
+                    "-c:v", "h264_videotoolbox", "-q:v", "64", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                    "-movflags", "+faststart",
+                    tmp_out,
+                ]
+                p_hw = subprocess.run(hw_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=max(240, timeout_sec))
+                if p_hw.returncode == 0 and os.path.exists(tmp_out) and os.path.getsize(tmp_out) > 1000:
+                    os.replace(tmp_out, out_clip_path)
+                    return out_clip_path
 
             sw_cmd = [
                 ffmpeg_bin, "-nostdin", "-y",
@@ -1286,7 +1291,7 @@ def transcribe_and_translate_media(
     )
     meta = probe_media_info(media_path, ffmpeg_bin=ffmpeg_bin)
     full_dur = float(meta.get("durationSec") or 0.0)
-    cache_dir = os.path.join("/tmp", "voxly_dub_sessions")
+    cache_dir = os.path.join(tempfile.gettempdir(), "voxly_dub_sessions")
     os.makedirs(cache_dir, exist_ok=True)
 
     # Validate & normalize optional [start_sec, end_sec] time range
@@ -2008,22 +2013,24 @@ def mix_and_export_dubbed_outputs(
         audio_dur_sec = target_frames / sr
         tail_overhang = audio_dur_sec - vid_dur
         if tail_overhang > 1.25 and vid_dur > 0.5:
-            # Try hardware-accelerated macOS VideoToolbox first (10x faster than CPU libx264!)
-            hw_pad_cmd = [
-                ffmpeg_bin, "-nostdin", "-y",
-                "-i", orig_media_path,
-                "-i", out_wav_path,
-                "-filter_complex", f"[0:v:0]scale=trunc(iw/2)*2:trunc(ih/2)*2,tpad=stop_mode=clone:stop_duration={tail_overhang + 0.15:.2f}[vpad]",
-                "-map", "[vpad]",
-                "-map", "1:a:0",
-                "-c:v", "h264_videotoolbox", "-q:v", "65", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-                "-t", f"{audio_dur_sec:.2f}",
-                "-movflags", "+faststart",
-                out_mp4_path,
-            ]
-            proc = subprocess.run(hw_pad_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=dyn_timeout)
-            if proc.returncode != 0 or not os.path.exists(out_mp4_path) or os.path.getsize(out_mp4_path) < 1000:
+            p_hw = None
+            if os.name == "posix" and os.uname().sysname == "Darwin":
+                # Try hardware-accelerated macOS VideoToolbox first (10x faster than CPU libx264!)
+                hw_pad_cmd = [
+                    ffmpeg_bin, "-nostdin", "-y",
+                    "-i", orig_media_path,
+                    "-i", out_wav_path,
+                    "-filter_complex", f"[0:v:0]scale=trunc(iw/2)*2:trunc(ih/2)*2,tpad=stop_mode=clone:stop_duration={tail_overhang + 0.15:.2f}[vpad]",
+                    "-map", "[vpad]",
+                    "-map", "1:a:0",
+                    "-c:v", "h264_videotoolbox", "-q:v", "65", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                    "-t", f"{audio_dur_sec:.2f}",
+                    "-movflags", "+faststart",
+                    out_mp4_path,
+                ]
+                p_hw = subprocess.run(hw_pad_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=dyn_timeout)
+            if p_hw is None or p_hw.returncode != 0 or not os.path.exists(out_mp4_path) or os.path.getsize(out_mp4_path) < 1000:
                 mp4_cmd = [
                     ffmpeg_bin, "-nostdin", "-y",
                     "-i", orig_media_path,
@@ -2469,17 +2476,19 @@ def _download_douyin_media(
         if v_codec_name and v_codec_name not in ("h264", "avc1"):
             raw_probe = probe_media_info(raw_mp4_path, ffmpeg_bin=ffmpeg_bin)
             tc_timeout = max(300, int(float(raw_probe.get("durationSec") or 0.0) * 0.85) + 240)
-            p_hw = subprocess.run(
-                [
-                    ffmpeg_bin, "-nostdin", "-y", "-i", raw_mp4_path,
-                    "-c:v", "h264_videotoolbox", "-q:v", "64", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_path,
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                timeout=tc_timeout,
-            )
-            if p_hw.returncode != 0 or not os.path.exists(final_path) or os.path.getsize(final_path) < 1000:
+            p_hw = None
+            if os.name == "posix" and os.uname().sysname == "Darwin":
+                p_hw = subprocess.run(
+                    [
+                        ffmpeg_bin, "-nostdin", "-y", "-i", raw_mp4_path,
+                        "-c:v", "h264_videotoolbox", "-q:v", "64", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_path,
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    timeout=tc_timeout,
+                )
+            if p_hw is None or p_hw.returncode != 0 or not os.path.exists(final_path) or os.path.getsize(final_path) < 1000:
                 subprocess.run(
                     [
                         ffmpeg_bin, "-nostdin", "-y", "-i", raw_mp4_path,

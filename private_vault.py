@@ -20,7 +20,8 @@ from typing import Any
 import numpy as np
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-VAULT_DIR = os.path.join(BASE_DIR, "private_voices")
+DATA_DIR = os.environ.get("VOXLY_DATA_DIR") or BASE_DIR
+VAULT_DIR = os.path.join(DATA_DIR, "private_voices")
 VAULT_FILE = os.path.join(VAULT_DIR, "vault.json")
 DEFAULT_INITIAL_PIN = "888888"
 

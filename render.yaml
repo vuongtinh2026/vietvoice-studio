@@ -1,6 +1,16 @@
 services:
   - type: web
-    name: vietvoice-studio
+    name: voxly-license-master
     env: docker
+    dockerfilePath: ./Dockerfile.license
     plan: free
     region: singapore
+    envVars:
+      - key: VOXLY_LICENSE_SERVER_ONLY
+        value: "1"
+      - key: VOXLY_DATA_DIR
+        value: /data
+    disk:
+      name: voxly-license-data
+      mountPath: /data
+      sizeGB: 1

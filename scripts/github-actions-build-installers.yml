@@ -1,0 +1,82 @@
+name: Build Voxly Studio Installers (Win & Mac)
+
+on:
+  workflow_dispatch:
+    inputs:
+      license_server_url:
+        description: "URL máy chủ bản quyền (VD: https://voxly-license-master.onrender.com)"
+        required: true
+        default: "https://voxly-license-master.onrender.com"
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Python 3.12 (builder helper)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Node dependencies
+        run: npm ci || npm install
+
+      - name: Prepare standalone Windows Python + FFmpeg + Client Config
+        shell: pwsh
+        run: |
+          python scripts/prepare_desktop_runtime.py --target win32-x64 --license-url "${{ inputs.license_server_url || 'https://voxly-license-master.onrender.com' }}"
+
+      - name: Build Windows NSIS Setup (.exe)
+        run: npx electron-builder --win nsis --x64
+
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Voxly-Studio-Windows-Installer
+          path: |
+            dist-desktop/*.exe
+          if-no-files-found: error
+
+  build-macos:
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Python 3.12 (builder helper)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Node dependencies
+        run: npm ci || npm install
+
+      - name: Prepare standalone macOS Python + FFmpeg + OCR + Client Config
+        run: |
+          python3 scripts/prepare_desktop_runtime.py --target darwin-arm64 --license-url "${{ inputs.license_server_url || 'https://voxly-license-master.onrender.com' }}"
+
+      - name: Build macOS Installer (.dmg)
+        run: npx electron-builder --mac dmg --arm64
+
+      - name: Upload macOS Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Voxly-Studio-macOS-Installer
+          path: |
+            dist-desktop/*.dmg
+          if-no-files-found: error

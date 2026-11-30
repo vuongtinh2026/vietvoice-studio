@@ -88,14 +88,36 @@ from private_vault import PrivateVoiceVault
 import vn_number_normalizer
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-OPEN_MODELS_DIR = os.path.join(BASE_DIR, "open_models")
+DATA_DIR = os.environ.get("VOXLY_DATA_DIR") or BASE_DIR
+RUNTIME_DIR = os.environ.get("VOXLY_RUNTIME_DIR") or BASE_DIR
+OPEN_MODELS_DIR = os.path.join(DATA_DIR, "open_models")
 PREVIEW_CACHE_DIR = os.path.join(OPEN_MODELS_DIR, "preview_cache")
 os.makedirs(PREVIEW_CACHE_DIR, exist_ok=True)
 HF_PIPER_BASE = "https://huggingface.co/doof-ferb/nghitts-copy/resolve/main/piper-tts"
 TARGET_SR = 48000
 
+try:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 
 def resolve_ffmpeg() -> str:
+    env_ff = (os.environ.get("VOXLY_FFMPEG_BIN") or "").strip()
+    if env_ff and os.path.exists(env_ff):
+        return env_ff
+    exe_ext = ".exe" if os.name == "nt" else ""
+    for root in (RUNTIME_DIR, BASE_DIR):
+        for sub in (
+            os.path.join(root, "runtime", "bin", f"ffmpeg{exe_ext}"),
+            os.path.join(root, "bin", f"ffmpeg{exe_ext}"),
+            os.path.join(root, f"ffmpeg{exe_ext}"),
+        ):
+            if os.path.exists(sub):
+                return sub
     cmd = shutil.which("ffmpeg")
     if cmd:
         return cmd
@@ -1385,7 +1407,8 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                 )
                 yt_url = str(data.get("url", "")).strip()
                 dl_mode = str(data.get("downloadMode", "video")).strip() or "video"
-                out_dir = str(data.get("outDir", "/tmp/voxly_dub_sessions")).strip() or "/tmp/voxly_dub_sessions"
+                default_dub_dir = os.path.join(tempfile.gettempdir(), "voxly_dub_sessions")
+                out_dir = str(data.get("outDir", default_dub_dir)).strip() or default_dub_dir
                 source_lang = str(data.get("sourceLang", "auto")).strip() or "auto"
                 target_lang = str(data.get("targetLang", "vi")).strip() or "vi"
                 ai_provider = str(data.get("aiProvider", "local")).strip() or "local"
@@ -1510,7 +1533,8 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                 orig_volume = float(data.get("origVolume", 0.40))
                 smart_ducking = bool(data.get("smartDucking", True))
                 narration_window = data.get("narrationWindow")
-                out_dir = str(data.get("outDir", "/tmp/voxly_dub_sessions")).strip() or "/tmp/voxly_dub_sessions"
+                default_dub_dir = os.path.join(tempfile.gettempdir(), "voxly_dub_sessions")
+                out_dir = str(data.get("outDir", default_dub_dir)).strip() or default_dub_dir
                 out_id = str(data.get("outId", f"out_{int(time.time() * 1000)}")).strip()
                 os.makedirs(out_dir, exist_ok=True)
 
@@ -1698,7 +1722,8 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                 orig_volume = float(data.get("origVolume", 0.40))
                 smart_ducking = bool(data.get("smartDucking", True))
                 narration_window = data.get("narrationWindow")
-                out_dir = str(data.get("outDir", "/tmp/voxly_dub_sessions")).strip() or "/tmp/voxly_dub_sessions"
+                default_dub_dir = os.path.join(tempfile.gettempdir(), "voxly_dub_sessions")
+                out_dir = str(data.get("outDir", default_dub_dir)).strip() or default_dub_dir
                 out_id = str(data.get("outId", f"remix_{int(time.time() * 1000)}")).strip()
                 os.makedirs(out_dir, exist_ok=True)
 

@@ -1102,6 +1102,36 @@
       if ([...aiProvSel.options].some(o => o.value === savedProv)) aiProvSel.value = savedProv;
       syncAiProviderUi();
       aiProvSel.addEventListener('change', () => syncAiProviderUi());
+
+      // Detect OS capability: on Windows / Intel Mac (no Apple Silicon MLX), default to Cloud API + show helpful key hint!
+      fetch('/api/license/status')
+        .then(r => r.json().catch(() => null))
+        .then(st => {
+          if (!st || !st.platformInfo || st.platformInfo.hasLocalMlx) return;
+          ['local', 'local_14b'].forEach(val => {
+            const opt = [...aiProvSel.options].find(o => o.value === val);
+            if (opt) {
+              opt.disabled = true;
+              opt.textContent = `${opt.textContent.replace(/\s*\(Chỉ Mac M1-M4\)/g, '')} (Chỉ Mac M1-M4)`;
+            }
+          });
+          if (aiProvSel.value === 'local' || aiProvSel.value === 'local_14b') {
+            const savedCloud = ['gemini', 'deepseek', 'openai'].find(p => {
+              try { return Boolean((localStorage.getItem(`voxly_dub_ai_key_${p}`) || '').trim()); } catch { return false; }
+            }) || 'gemini';
+            aiProvSel.value = savedCloud;
+            syncAiProviderUi();
+          }
+          const cfgRow = document.getElementById('dubAiCloudConfigRow');
+          if (cfgRow && !document.getElementById('dubWinApiHint')) {
+            const hint = document.createElement('p');
+            hint.id = 'dubWinApiHint';
+            hint.className = 'sm:col-span-12 text-[10px] text-amber-300/90 leading-snug';
+            hint.textContent = '💡 Máy Windows / Intel: dán API Key Google Gemini (tạo miễn phí tại aistudio.google.com) hoặc DeepSeek để dịch điện ảnh siêu tốc trong 15s (nếu để trống sẽ tự dịch cơ bản).';
+            cfgRow.appendChild(hint);
+          }
+        })
+        .catch(() => {});
     }
     if (narStyleSel) {
       const savedStyle = (() => { try { return localStorage.getItem('voxly_dub_narration_style') || 'cinematic'; } catch { return 'cinematic'; } })();

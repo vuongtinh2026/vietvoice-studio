@@ -1,22 +1,25 @@
 {
-  "name": "voiceviet-studio",
-  "version": "2.0.0",
-  "description": "VoiceViet Studio Pro - Ứng dụng đọc giọng AI chuẩn Studio Đa Nền Tảng (Windows & Mac)",
+  "name": "voxly-ai-studio",
+  "version": "3.0.0",
+  "description": "Voxly Studio Pro - Phần mềm Đọc Giọng AI 48kHz & Dịch Lồng Tiếng Video Đa Nền Tảng (Windows & Mac)",
   "type": "module",
   "main": "electron-main.cjs",
   "scripts": {
     "start": "node server.js",
+    "start:license-server": "VOXLY_LICENSE_SERVER_ONLY=1 node server.js",
     "desktop": "electron electron-main.cjs",
-    "build:mac": "electron-builder --mac --arm64 --x64",
-    "build:win": "electron-builder --win nsis portable"
+    "build:mac": "electron-builder --mac --arm64",
+    "build:win": "electron-builder --win nsis --x64",
+    "package:mac-pro": "bash scripts/build_desktop_mac.sh"
   },
   "keywords": [
     "tts",
-    "cheap-tts",
+    "voxly",
+    "dubbing",
     "speech-synthesis",
     "vietnamese-voice"
   ],
-  "author": "VoiceViet Studio",
+  "author": "Voxly Studio",
   "license": "MIT",
   "dependencies": {
     "@cheap-tts/node": "^0.2.0",
@@ -28,41 +31,99 @@
     "electron-builder": "^26.18.0"
   },
   "build": {
-    "appId": "com.voiceviet.studio",
-    "productName": "VoiceViet Studio",
+    "appId": "com.voxly.studio",
+    "productName": "Voxly Studio",
+    "asar": false,
     "directories": {
-      "output": "dist-desktop"
+      "output": "dist-desktop",
+      "buildResources": "build"
     },
     "files": [
       "index.html",
       "style.css",
       "app.js",
       "studio_pro.js",
+      "dubbing_studio.js",
+      "license_client_ui.js",
+      "license_manager.js",
+      "quota_and_i18n.js",
       "mammoth.browser.min.js",
       "server.js",
+      "electron-main.cjs",
       "engine_pro.py",
       "engine_free.py",
-      "electron-main.cjs",
+      "media_dubber.py",
+      "cinema_translator.py",
+      "video_subtitle_ocr.py",
+      "audio_speaker_analyzer.py",
+      "vn_number_normalizer.py",
+      "global_voices_catalog.py",
+      "private_vault.py",
+      "subtitle_ocr_mac",
+      "subtitle_ocr_mac.swift",
+      "logo-voxly.png",
+      "favicon.png",
+      "client_config.json",
+      "tutorials/**/*",
       "package.json",
       "node_modules/**/*",
       "!node_modules/electron/**/*",
       "!node_modules/electron-builder/**/*",
+      "!private_voices/**/*",
+      "!license_db/**/*",
       "!dist-desktop/**/*",
-      "!venv/**/*"
+      "!dist_customer_package/**/*",
+      "!open_models/**/*",
+      "!venv/**/*",
+      "!runtime/**/*",
+      "!build/**/*",
+      "!scripts/**/*",
+      "!.git/**/*",
+      "!.github/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "runtime",
+        "to": "runtime",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
     "mac": {
       "target": [
-        "dmg",
-        "zip"
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
       ],
+      "icon": "build/icon.icns",
       "category": "public.app-category.productivity",
       "identity": null
     },
+    "dmg": {
+      "title": "Voxly Studio ${version}"
+    },
     "win": {
       "target": [
-        "portable",
-        "zip"
-      ]
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Voxly Studio"
     }
   }
 }

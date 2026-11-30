@@ -123,19 +123,35 @@ export function getLocalMachineHardwareInfo() {
   return { hwid: cachedLocalHwid, machineLabel: cachedMachineLabel };
 }
 
-export function createLicenseManager(baseDir) {
-  const dbDir = path.join(baseDir, 'license_db');
+export function createLicenseManager(baseDir, dataDir = null) {
+  const writableRoot = (dataDir || process.env.VOXLY_DATA_DIR || baseDir);
+  const dbDir = path.join(writableRoot, 'license_db');
   const dbPath = path.join(dbDir, 'licenses.json');
   const clientConfigPath = path.join(baseDir, 'client_config.json');
+  const runtimeDir = process.env.VOXLY_RUNTIME_DIR || '';
+  const runtimeClientConfigPath = runtimeDir ? path.join(runtimeDir, 'runtime', 'client_config.json') : '';
+  const dataClientConfigPath = path.join(writableRoot, 'client_config.json');
 
   // Detect if this copy is an exported Customer Client Build
   function getClientConfig() {
-    try {
-      if (fs.existsSync(clientConfigPath)) {
-        return JSON.parse(fs.readFileSync(clientConfigPath, 'utf8'));
-      }
-    } catch {}
-    return { isCustomerClient: false, licenseServerUrl: '' };
+    let cfg = { isCustomerClient: false, licenseServerUrl: '' };
+    const candidates = [runtimeClientConfigPath, clientConfigPath, dataClientConfigPath].filter(Boolean);
+    for (const p of candidates) {
+      try {
+        if (fs.existsSync(p)) {
+          const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+          if (parsed && typeof parsed === 'object') {
+            cfg = { ...cfg, ...parsed };
+            break;
+          }
+        }
+      } catch {}
+    }
+    const envUrl = (process.env.VOXLY_LICENSE_SERVER_URL || '').trim().replace(/\/+$/, '');
+    if (envUrl) {
+      cfg.licenseServerUrl = envUrl;
+    }
+    return cfg;
   }
 
   function ensureDbLoaded() {
@@ -603,12 +619,20 @@ export function createLicenseManager(baseDir) {
     const plainCopyFiles = [
       'package.json',
       'requirements.txt',
+      'electron-main.cjs',
       'server.js',
       'license_manager.js',
       'engine_free.py',
+      'engine_pro.py',
       'media_dubber.py',
+      'cinema_translator.py',
+      'video_subtitle_ocr.py',
+      'audio_speaker_analyzer.py',
+      'vn_number_normalizer.py',
       'global_voices_catalog.py',
       'private_vault.py',
+      'subtitle_ocr_mac',
+      'subtitle_ocr_mac.swift',
       'style.css',
       'index.html',
       'logo-voxly.png',

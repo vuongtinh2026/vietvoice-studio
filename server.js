@@ -4,6 +4,7 @@
 
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
@@ -12,30 +13,78 @@ import { createLicenseManager } from './license_manager.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const licenseMgr = createLicenseManager(__dirname);
+const APP_DIR = process.env.VOXLY_APP_DIR || __dirname;
+const DATA_DIR = process.env.VOXLY_DATA_DIR || __dirname;
+const RUNTIME_DIR = process.env.VOXLY_RUNTIME_DIR || __dirname;
+const LICENSE_SERVER_ONLY = process.env.VOXLY_LICENSE_SERVER_ONLY === '1';
+const licenseMgr = createLicenseManager(APP_DIR, DATA_DIR);
 
 const PORT = process.env.PORT || 3000;
 const DEFAULT_KEY = process.env.CHEAP_TTS_KEY || 'sk_live_I_cohehhbgkJqZjJiB-JifshNNcIgSCumq07SIpMsIQ';
 
 function resolvePythonBin() {
+  const envPy = (process.env.VOXLY_PYTHON_BIN || '').trim();
+  if (envPy && fs.existsSync(envPy)) return envPy;
   const isWin = process.platform === 'win32';
-  const venvMac = path.join(__dirname, 'venv', 'bin', 'python3');
-  const venvWin = path.join(__dirname, 'venv', 'Scripts', 'python.exe');
-  const embedWin = path.join(__dirname, 'python_embed', 'python.exe');
-
-  if (isWin) {
-    if (fs.existsSync(embedWin)) return embedWin;
-    if (fs.existsSync(venvWin)) return venvWin;
-    return 'python';
-  } else {
-    if (fs.existsSync(venvMac)) return venvMac;
-    return 'python3';
+  const candidates = isWin
+    ? [
+        path.join(RUNTIME_DIR, 'runtime', 'python', 'python.exe'),
+        path.join(RUNTIME_DIR, 'python_embed', 'python.exe'),
+        path.join(APP_DIR, 'runtime', 'python', 'python.exe'),
+        path.join(APP_DIR, 'python_embed', 'python.exe'),
+        path.join(APP_DIR, 'venv', 'Scripts', 'python.exe')
+      ]
+    : [
+        path.join(RUNTIME_DIR, 'runtime', 'python', 'bin', 'python3'),
+        path.join(APP_DIR, 'runtime', 'python', 'bin', 'python3'),
+        path.join(APP_DIR, 'venv', 'bin', 'python3')
+      ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
   }
+  return isWin ? 'python' : 'python3';
+}
+
+function resolveFfmpegBin() {
+  const envFf = (process.env.VOXLY_FFMPEG_BIN || '').trim();
+  if (envFf && fs.existsSync(envFf)) return envFf;
+  const isWin = process.platform === 'win32';
+  const binName = isWin ? 'ffmpeg.exe' : 'ffmpeg';
+  const candidates = [
+    path.join(RUNTIME_DIR, 'runtime', 'bin', binName),
+    path.join(APP_DIR, 'runtime', 'bin', binName),
+    path.join(APP_DIR, 'bin', binName),
+    ...(isWin ? [] : ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'])
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return 'ffmpeg';
+}
+
+function resolveFfprobeBin(ffmpegBin) {
+  const envFp = (process.env.VOXLY_FFPROBE_BIN || '').trim();
+  if (envFp && fs.existsSync(envFp)) return envFp;
+  const isWin = process.platform === 'win32';
+  const probeName = isWin ? 'ffprobe.exe' : 'ffprobe';
+  if (ffmpegBin && path.isAbsolute(ffmpegBin)) {
+    const sibling = path.join(path.dirname(ffmpegBin), probeName);
+    if (fs.existsSync(sibling)) return sibling;
+  }
+  if (!isWin) {
+    for (const p of ['/opt/homebrew/bin/ffprobe', '/usr/local/bin/ffprobe', '/usr/bin/ffprobe']) {
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  return 'ffprobe';
 }
 
 const PYTHON_BIN = resolvePythonBin();
-const ENGINE_PRO_SCRIPT = path.join(__dirname, 'engine_pro.py');
-const ENGINE_FREE_SCRIPT = path.join(__dirname, 'engine_free.py');
+const FFMPEG_BIN = resolveFfmpegBin();
+const FFPROBE_BIN = resolveFfprobeBin(FFMPEG_BIN);
+const ENGINE_PRO_SCRIPT = path.join(APP_DIR, 'engine_pro.py');
+const ENGINE_FREE_SCRIPT = path.join(APP_DIR, 'engine_free.py');
+const DUB_SESSIONS_DIR = path.join(os.tmpdir(), 'voxly_dub_sessions');
 
 let cachedTts = null;
 let currentKey = DEFAULT_KEY;
@@ -59,13 +108,33 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
  */
 let cachedPythonVoices = null;
 
+function buildPythonSpawnEnv() {
+  const childEnv = {
+    ...process.env,
+    VOXLY_APP_DIR: APP_DIR,
+    VOXLY_DATA_DIR: DATA_DIR,
+    VOXLY_RUNTIME_DIR: RUNTIME_DIR,
+    VOXLY_FFMPEG_BIN: FFMPEG_BIN,
+    VOXLY_FFPROBE_BIN: FFPROBE_BIN,
+    PYTHONIOENCODING: 'utf-8',
+    PYTHONUTF8: '1'
+  };
+  const runtimeBinDir = path.dirname(FFMPEG_BIN);
+  if (FFMPEG_BIN && path.isAbsolute(FFMPEG_BIN) && fs.existsSync(runtimeBinDir)) {
+    const sep = process.platform === 'win32' ? ';' : ':';
+    childEnv.PATH = `${runtimeBinDir}${sep}${process.env.PATH || ''}`;
+  }
+  return childEnv;
+}
+
 function getVoicesWithPython(key) {
   return new Promise((resolve, reject) => {
     if (cachedPythonVoices && cachedPythonVoices.length > 0) {
       return resolve(cachedPythonVoices);
     }
     const py = spawn(PYTHON_BIN, [ENGINE_PRO_SCRIPT, 'voices', key || DEFAULT_KEY], {
-      cwd: __dirname
+      cwd: APP_DIR,
+      env: buildPythonSpawnEnv()
     });
     let out = '';
     let err = '';
@@ -96,7 +165,8 @@ function getVoicesWithPython(key) {
 function synthesizeWithPython(text, voice, rate = 1.0, key = DEFAULT_KEY) {
   return new Promise((resolve, reject) => {
     const py = spawn(PYTHON_BIN, [ENGINE_PRO_SCRIPT], {
-      cwd: __dirname
+      cwd: APP_DIR,
+      env: buildPythonSpawnEnv()
     });
     const chunks = [];
     const errChunks = [];
@@ -136,10 +206,12 @@ let freeDaemonProc = null;
 let cachedFreeVoices = null;
 
 function startFreeDaemon() {
+  if (LICENSE_SERVER_ONLY) return;
   if (freeDaemonProc) return;
   try {
     freeDaemonProc = spawn(PYTHON_BIN, [ENGINE_FREE_SCRIPT, 'daemon', String(FREE_DAEMON_PORT)], {
-      cwd: __dirname,
+      cwd: APP_DIR,
+      env: buildPythonSpawnEnv(),
       stdio: ['ignore', 'ignore', 'inherit']
     });
     freeDaemonProc.on('exit', (code) => {
@@ -188,7 +260,7 @@ async function getVoicesFree() {
   } catch {}
 
   return new Promise((resolve, reject) => {
-    const py = spawn(PYTHON_BIN, [ENGINE_FREE_SCRIPT, 'voices'], { cwd: __dirname });
+    const py = spawn(PYTHON_BIN, [ENGINE_FREE_SCRIPT, 'voices'], { cwd: APP_DIR, env: buildPythonSpawnEnv() });
     let out = '';
     let err = '';
     py.stdout.on('data', d => { out += d; });
@@ -247,7 +319,7 @@ async function synthesizeFree(text, voice, rate = 1.0, pause = 0.40, ownerToken 
 
   // 2. Fallback one-shot CLI (public voices only while daemon warms up)
   return new Promise((resolve, reject) => {
-    const py = spawn(PYTHON_BIN, [ENGINE_FREE_SCRIPT], { cwd: __dirname });
+    const py = spawn(PYTHON_BIN, [ENGINE_FREE_SCRIPT], { cwd: APP_DIR, env: buildPythonSpawnEnv() });
     const chunks = [];
     const errChunks = [];
     py.stdout.on('data', d => chunks.push(d));
@@ -648,23 +720,59 @@ const server = http.createServer(async (req, res) => {
       const clientCfg = licenseMgr.getClientConfig();
       const localHw = licenseMgr.getLocalMachineHardwareInfo();
       const keyParam = parsedUrl.searchParams.get('key') || req.headers['x-license-key'] || payload.licenseKey || '';
+      const hasLocalMlx = process.platform === 'darwin' && process.arch === 'arm64';
+      const platformInfo = { os: process.platform, arch: process.arch, hasLocalMlx };
 
       if (clientCfg.isCustomerClient) {
-        const r = await fetch(`${clientCfg.licenseServerUrl}/api/license/remote-verify`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            licenseKey: keyParam,
-            hwid: localHw.hwid,
-            machineLabel: localHw.machineLabel,
-            chars: 0,
-            dryRun: true
-          })
-        });
-        const data = await r.json().catch(() => ({ ok: false, error: 'Không kết nối được Máy chủ Bản quyền' }));
-        res.writeHead(r.status || 200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ...data, isCustomerClient: true, localHwid: localHw.hwid, localMachineLabel: localHw.machineLabel }));
-        return;
+        const remoteUrl = (clientCfg.licenseServerUrl || '').trim().replace(/\/+$/, '');
+        if (!remoteUrl || remoteUrl.includes('YOUR_SERVER_IP') || remoteUrl.includes('PLACEHOLDER')) {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({
+            ok: false,
+            code: 'LICENSE_SERVER_UNCONFIGURED',
+            error: 'Bản cài đặt chưa được gắn địa chỉ Máy Chủ Bản Quyền (licenseServerUrl). Vui lòng liên hệ Quản trị viên.',
+            isCustomerClient: true,
+            localHwid: localHw.hwid,
+            localMachineLabel: localHw.machineLabel,
+            platformInfo
+          }));
+          return;
+        }
+        try {
+          const r = await fetch(`${remoteUrl}/api/license/remote-verify`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              licenseKey: keyParam,
+              hwid: localHw.hwid,
+              machineLabel: localHw.machineLabel,
+              chars: 0,
+              dryRun: true
+            })
+          });
+          const data = await r.json().catch(() => ({ ok: false, error: 'Không kết nối được Máy chủ Bản quyền' }));
+          res.writeHead(r.status || 200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({
+            ...data,
+            isCustomerClient: true,
+            localHwid: localHw.hwid,
+            localMachineLabel: localHw.machineLabel,
+            platformInfo
+          }));
+          return;
+        } catch {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({
+            ok: false,
+            code: 'LICENSE_SERVER_OFFLINE',
+            error: 'Không kết nối được Máy Chủ Bản Quyền. Vui lòng kiểm tra Internet hoặc liên hệ Quản trị viên.',
+            isCustomerClient: true,
+            localHwid: localHw.hwid,
+            localMachineLabel: localHw.machineLabel,
+            platformInfo
+          }));
+          return;
+        }
       }
 
       const incomingHwid = (req.headers['x-simulated-hwid'] || payload.simulatedHwid || localHw.hwid).toString().trim();
@@ -681,7 +789,8 @@ const server = http.createServer(async (req, res) => {
         ...status,
         isCustomerClient: false,
         localHwid: localHw.hwid,
-        localMachineLabel: localHw.machineLabel
+        localMachineLabel: localHw.machineLabel,
+        platformInfo
       }));
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1291,7 +1400,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/api/dubbing/youtube' && req.method === 'POST') {
-    const dubDir = path.join('/tmp', 'voxly_dub_sessions');
+    const dubDir = DUB_SESSIONS_DIR;
     fs.mkdirSync(dubDir, { recursive: true });
     try {
       const payload = await readJsonBody(req);
@@ -1384,7 +1493,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/api/dubbing/transcribe-translate' && req.method === 'POST') {
-    const dubDir = path.join('/tmp', 'voxly_dub_sessions');
+    const dubDir = DUB_SESSIONS_DIR;
     fs.mkdirSync(dubDir, { recursive: true });
     // Prune old temp uploads & cap total /tmp/voxly_dub_sessions size so multi-GB videos NEVER fill disk!
     try {
@@ -1628,7 +1737,7 @@ const server = http.createServer(async (req, res) => {
         await getVoicesFree().catch(() => {});
       }
 
-      const dubDir = path.join('/tmp', 'voxly_dub_sessions');
+      const dubDir = DUB_SESSIONS_DIR;
       fs.mkdirSync(dubDir, { recursive: true });
       const activeSessionId = mediaSessionId || `dub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const metaPath = path.join(dubDir, `${activeSessionId}_meta.json`);
@@ -1738,7 +1847,7 @@ const server = http.createServer(async (req, res) => {
       const origVolumePct = Math.max(0, Math.min(100, Number(payload.origVolumePct ?? 40)));
       const smartDucking = payload.smartDucking !== false;
 
-      const dubDir = path.join('/tmp', 'voxly_dub_sessions');
+      const dubDir = DUB_SESSIONS_DIR;
       const metaPath = path.join(dubDir, `${mediaSessionId}_meta.json`);
       if (!mediaSessionId || !fs.existsSync(metaPath)) {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1792,7 +1901,7 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname.startsWith('/api/dubbing/download/') && (req.method === 'GET' || req.method === 'HEAD')) {
     const safeFile = path.basename(pathname.slice('/api/dubbing/download/'.length)).replace(/[^a-zA-Z0-9._-]/g, '');
-    const fullTarget = path.join('/tmp', 'voxly_dub_sessions', safeFile);
+    const fullTarget = path.join(DUB_SESSIONS_DIR, safeFile);
     if (!safeFile || !fs.existsSync(fullTarget)) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('404 Not Found');
@@ -1832,8 +1941,8 @@ const server = http.createServer(async (req, res) => {
   // 3. API: Convert WAV to lightweight Studio MP3 using FFmpeg (libmp3lame)
   if (pathname === '/api/audio/convert-to-mp3' && req.method === 'POST') {
     const tempId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const tempWav = path.join('/tmp', `vietvoice_in_${tempId}.wav`);
-    const tempMp3 = path.join('/tmp', `vietvoice_out_${tempId}.mp3`);
+    const tempWav = path.join(os.tmpdir(), `vietvoice_in_${tempId}.wav`);
+    const tempMp3 = path.join(os.tmpdir(), `vietvoice_out_${tempId}.mp3`);
 
     const validBitrates = ['32k', '48k', '64k', '96k', '128k', '192k'];
     const paramBitrate = parsedUrl.searchParams ? parsedUrl.searchParams.get('bitrate') : null;
@@ -1846,7 +1955,7 @@ const server = http.createServer(async (req, res) => {
     req.pipe(fileStream);
 
     fileStream.on('finish', () => {
-      const ffmpegPath = fs.existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : 'ffmpeg';
+      const ffmpegPath = FFMPEG_BIN;
 
       const ffmpegArgs = [
         '-y',
@@ -1905,18 +2014,21 @@ const server = http.createServer(async (req, res) => {
 
   // 4. Static Files Delivery (with strict Vault & Source Firewall!)
   let safePath = path.normalize(pathname).replace(/^(\.\.[\/\\])+/, '');
-  if (safePath === '/' || safePath === '') safePath = '/index.html';
+  if (safePath === '/' || safePath === '\\' || safePath === '') safePath = '/index.html';
 
-  const lowerSafe = safePath.toLowerCase();
+  const lowerSafe = safePath.replace(/\\/g, '/').toLowerCase();
   if (
     lowerSafe.startsWith('/private_voices') ||
     lowerSafe.startsWith('/license_db') ||
     lowerSafe.startsWith('/dist_customer_package') ||
+    lowerSafe.startsWith('/dist-desktop') ||
+    lowerSafe.startsWith('/runtime') ||
     lowerSafe.startsWith('/open_models') ||
     lowerSafe.startsWith('/venv') ||
     lowerSafe.startsWith('/.git') ||
     lowerSafe.startsWith('/.env') ||
     lowerSafe.endsWith('.py') ||
+    lowerSafe.endsWith('.cjs') ||
     lowerSafe.endsWith('vault.json') ||
     lowerSafe === '/server.js' ||
     lowerSafe === '/license_manager.js' ||
@@ -1928,7 +2040,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  const filePath = path.join(__dirname, safePath);
+  const filePath = path.join(APP_DIR, safePath);
   const ext = path.extname(filePath).toLowerCase();
 
   fs.stat(filePath, (err, stats) => {
