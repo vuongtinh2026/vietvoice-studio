@@ -314,10 +314,10 @@ As the first golden light broke through the clouds, the hidden pathway ahead fin
 // 1. INITIALIZATION
 // ==========================================
 async function init() {
-  renderHistory();
-  setupCanvas();
+  try { renderHistory(); } catch (e) { console.warn('[Studio] History reset:', e); try { localStorage.removeItem('vietvoice_history'); } catch {} }
+  try { setupCanvas(); } catch (e) { console.warn('[Studio] Canvas note:', e); }
   setupEventListeners();
-  updateStats();
+  try { updateStats(); } catch {}
 
   await loadCheapTtsVoices();
   switchEngine('free');
@@ -723,9 +723,9 @@ async function synthesizeSingleChapter(chap) {
   updateChapterCardUI(chap);
   showToast(`Đang tạo âm thanh cho "${chap.title}"...`, 'info');
 
-  const rate = parseFloat(rateRange.value) || 1.0;
-  const pauseSec = parseFloat(pauseDurationRange.value) || 0.4;
-  const key = cheapTtsKeyInput.value.trim();
+  const rate = parseFloat(rateRange?.value) || 1.0;
+  const pauseSec = parseFloat(pauseDurationRange?.value) || 0.4;
+  const key = cheapTtsKeyInput ? cheapTtsKeyInput.value.trim() : '';
   const chapStartMs = performance.now();
 
   try {
@@ -1247,6 +1247,13 @@ function matchesLanguageFilter(v, filterKey) {
   return lang.toLowerCase().startsWith(filterKey.toLowerCase());
 }
 
+function syncInlineStudioVoiceSelect() {
+  const inlineSel = document.getElementById('studioInlineVoiceSelect');
+  if (!inlineSel || !voiceSelect) return;
+  inlineSel.innerHTML = voiceSelect.innerHTML;
+  inlineSel.value = voiceSelect.value;
+}
+
 function syncSelectedVoiceNoteAndSample() {
   if (!voiceSelect) return;
   const qApi = window.VoiceVietQuota;
@@ -1362,6 +1369,7 @@ function populateCheapTtsVoiceList(voicesList) {
       if (firstPublic) voiceSelect.value = firstPublic.id;
     }
     syncSelectedVoiceNoteAndSample();
+    syncInlineStudioVoiceSelect();
     return;
   }
 
@@ -2161,7 +2169,7 @@ async function previewSpecificVoice(voiceId, voiceLabel) {
           text: `Xin chào bạn, đây là giọng đọc ${cleanName} trên VoiceViet Studio.`,
           voice: targetVoice,
           rate,
-          key: cheapTtsKeyInput.value.trim() || undefined,
+          key: (cheapTtsKeyInput ? cheapTtsKeyInput.value.trim() : '') || undefined,
           pauses: { sentence: 0.30 }
         })
       });
@@ -3039,7 +3047,40 @@ function setupEventListeners() {
   if (voiceSelect) {
     voiceSelect.addEventListener('change', () => {
       syncSelectedVoiceNoteAndSample();
+      const inlineSel = document.getElementById('studioInlineVoiceSelect');
+      if (inlineSel && inlineSel.value !== voiceSelect.value) {
+        inlineSel.value = voiceSelect.value;
+      }
     });
+  }
+
+  const studioInlineVoiceSelect = document.getElementById('studioInlineVoiceSelect');
+  if (studioInlineVoiceSelect) {
+    studioInlineVoiceSelect.addEventListener('change', () => {
+      if (voiceSelect) {
+        voiceSelect.value = studioInlineVoiceSelect.value;
+        syncSelectedVoiceNoteAndSample();
+      }
+    });
+  }
+
+  const studioInlineRateRange = document.getElementById('studioInlineRateRange');
+  const studioInlineRateValue = document.getElementById('studioInlineRateValue');
+  if (studioInlineRateRange) {
+    studioInlineRateRange.addEventListener('input', () => {
+      const v = parseFloat(studioInlineRateRange.value) || 1.0;
+      if (studioInlineRateValue) studioInlineRateValue.textContent = `${v.toFixed(1)}x`;
+      if (rateRange) {
+        rateRange.value = String(v);
+        if (rateValue) rateValue.textContent = `${v.toFixed(1)}x`;
+        updateStats();
+      }
+    });
+  }
+
+  const studioInlineTestBtn = document.getElementById('studioInlineTestBtn');
+  if (studioInlineTestBtn) {
+    studioInlineTestBtn.addEventListener('click', () => previewSpecificVoice());
   }
 
   if (btnLoadNativeSample) {
@@ -3072,15 +3113,15 @@ function setupEventListeners() {
   }
 
   // Audiobook batch events
-  btnScrollToAudiobook.addEventListener('click', () => {
-    audiobookCard.scrollIntoView({ behavior: 'smooth' });
+  btnScrollToAudiobook?.addEventListener('click', () => {
+    audiobookCard?.scrollIntoView({ behavior: 'smooth' });
   });
 
-  btnStartBatch.addEventListener('click', () => {
+  btnStartBatch?.addEventListener('click', () => {
     startBatchChapters();
   });
 
-  btnStopBatch.addEventListener('click', () => {
+  btnStopBatch?.addEventListener('click', () => {
     batchCancelRequested = true;
     btnStopBatch.disabled = true;
     showToast('Đang dừng hàng đợi sau chương hiện tại...', 'info');
@@ -3165,36 +3206,41 @@ function setupEventListeners() {
   }
 
   // Audio Player Visualizer
-  audioPlayer.addEventListener('play', () => startVisualizer());
-  audioPlayer.addEventListener('pause', () => stopVisualizer());
-  audioPlayer.addEventListener('ended', () => stopVisualizer());
+  audioPlayer?.addEventListener('play', () => startVisualizer());
+  audioPlayer?.addEventListener('pause', () => stopVisualizer());
+  audioPlayer?.addEventListener('ended', () => stopVisualizer());
 
   // Input tracking
-  textInput.addEventListener('input', updateStats);
+  textInput?.addEventListener('input', updateStats);
 
   // Play / Pause / Stop
-  btnSpeak.addEventListener('click', handleSpeakAction);
-  btnPause.addEventListener('click', togglePause);
-  btnStop.addEventListener('click', stopSpeaking);
+  btnSpeak?.addEventListener('click', handleSpeakAction);
+  btnPause?.addEventListener('click', togglePause);
+  btnStop?.addEventListener('click', stopSpeaking);
 
   // Sliders
-  rateRange.addEventListener('input', () => {
-    rateValue.textContent = `${parseFloat(rateRange.value).toFixed(1)}x`;
+  rateRange?.addEventListener('input', () => {
+    const rv = parseFloat(rateRange.value);
+    if (rateValue) rateValue.textContent = `${rv.toFixed(1)}x`;
+    const inRate = document.getElementById('studioInlineRateRange');
+    const inRateVal = document.getElementById('studioInlineRateValue');
+    if (inRate) inRate.value = String(rv);
+    if (inRateVal) inRateVal.textContent = `${rv.toFixed(1)}x`;
     updateStats();
   });
 
-  pitchRange.addEventListener('input', () => {
-    pitchValue.textContent = parseFloat(pitchRange.value).toFixed(1);
+  pitchRange?.addEventListener('input', () => {
+    if (pitchValue) pitchValue.textContent = parseFloat(pitchRange.value).toFixed(1);
   });
 
-  volumeRange.addEventListener('input', () => {
+  volumeRange?.addEventListener('input', () => {
     const vol = parseFloat(volumeRange.value);
-    volumeValue.textContent = `${Math.round(vol * 100)}%`;
+    if (volumeValue) volumeValue.textContent = `${Math.round(vol * 100)}%`;
     if (audioPlayer) audioPlayer.volume = vol;
   });
 
-  pauseDurationRange.addEventListener('input', () => {
-    pauseDurationValue.textContent = `${parseFloat(pauseDurationRange.value).toFixed(1)}s`;
+  pauseDurationRange?.addEventListener('input', () => {
+    if (pauseDurationValue) pauseDurationValue.textContent = `${parseFloat(pauseDurationRange.value).toFixed(1)}s`;
   });
 
   // Batch Word Multiple Files
@@ -3305,7 +3351,7 @@ function setupEventListeners() {
     });
   }
 
-  btnClear.addEventListener('click', () => {
+  btnClear?.addEventListener('click', () => {
     if (textInput.value) {
       textInput.value = '';
       parsedChapters = [];
@@ -3315,7 +3361,7 @@ function setupEventListeners() {
     }
   });
 
-  btnPaste.addEventListener('click', async () => {
+  btnPaste?.addEventListener('click', async () => {
     try {
       const text = await navigator.clipboard.readText();
       if (text) {
@@ -3328,9 +3374,9 @@ function setupEventListeners() {
     }
   });
 
-  btnTestVoice.addEventListener('click', () => previewSpecificVoice());
-  btnResetSettings.addEventListener('click', resetSettings);
-  btnClearHistory.addEventListener('click', clearAllHistory);
+  btnTestVoice?.addEventListener('click', () => previewSpecificVoice());
+  btnResetSettings?.addEventListener('click', resetSettings);
+  btnClearHistory?.addEventListener('click', clearAllHistory);
 
   // Samples
   document.querySelectorAll('.sample-btn').forEach(btn => {

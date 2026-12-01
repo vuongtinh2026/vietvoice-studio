@@ -2102,10 +2102,14 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    const cacheHeader = (ext === '.html' || ext === '.js' || ext === '.css')
+      ? 'no-cache, no-store, must-revalidate'
+      : 'public, max-age=3600';
     res.writeHead(200, {
       'Content-Type': contentType,
       'Content-Length': total,
-      'Accept-Ranges': 'bytes'
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': cacheHeader
     });
     if (req.method === 'HEAD') {
       res.end();

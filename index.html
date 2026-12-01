@@ -269,11 +269,11 @@
       </div>
     </aside>
 
-    <!-- CENTER + RIGHT RESPONSIVE WRAPPER (Keeps Voice Rack visible on 125%-150% scaled Windows laptops!) -->
-    <div class="flex-1 min-w-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden max-h-[calc(100vh-68px)]">
+    <!-- CENTER + RIGHT RESPONSIVE WRAPPER (Block flow below lg prevents flexbox height collapse/overlap!) -->
+    <div class="flex-1 min-w-0 block lg:flex lg:flex-row overflow-y-auto lg:overflow-hidden max-h-[calc(100vh-68px)]">
 
     <!-- COLUMN 2: CENTER FLAGSHIP WORKSPACE -->
-    <main class="flex-1 min-w-0 p-4 lg:p-6 lg:overflow-y-auto lg:max-h-[calc(100vh-68px)] flex flex-col gap-6">
+    <main class="w-full lg:flex-1 lg:min-w-0 p-4 lg:p-6 lg:overflow-y-auto lg:max-h-[calc(100vh-68px)] flex flex-col gap-6">
 
       <!-- ================= VIEW 1: STUDIO SOẠN THẢO CHÍNH ================= -->
       <div id="viewStudio" class="content-view flex flex-col gap-6">
@@ -507,6 +507,28 @@
                 <i class="fa-solid fa-waveform-lines text-[11px]"></i>
               </span>
               <span data-i18n="idle_wave">Phổ âm Aurora 48kHz sẵn sàng — Nhấn Tạo Giọng Nói AI để xuất bản âm thanh</span>
+            </div>
+          </div>
+
+          <!-- Inline Compact Voice & Speed Selector for <1024px / Scaled Laptop / Split View -->
+          <div id="studioInlineVoiceBar" class="lg:hidden grid grid-cols-1 sm:grid-cols-12 gap-2.5 p-3 rounded-2xl bg-[#060913]/90 border border-purple-400/30 items-center">
+            <div class="sm:col-span-7 flex flex-col gap-1">
+              <label for="studioInlineVoiceSelect" class="text-[10px] font-extrabold text-purple-200 uppercase tracking-wider flex items-center gap-1.5">
+                <i class="fa-solid fa-microphone-lines text-purple-400"></i> Giọng Đọc Đang Chọn
+              </label>
+              <select id="studioInlineVoiceSelect" class="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white font-semibold focus:outline-none focus:ring-1 focus:ring-purple-400 cursor-pointer"></select>
+            </div>
+            <div class="sm:col-span-3 flex flex-col gap-1">
+              <label for="studioInlineRateRange" class="text-[10px] font-bold text-slate-300 flex items-center justify-between">
+                <span>Tốc độ:</span>
+                <b id="studioInlineRateValue" class="text-cyan-300 font-mono">1.0x</b>
+              </label>
+              <input type="range" id="studioInlineRateRange" min="0.6" max="1.8" step="0.1" value="1.0" class="w-full cursor-pointer" />
+            </div>
+            <div class="sm:col-span-2 flex items-end">
+              <button type="button" id="studioInlineTestBtn" class="w-full px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/40 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5">
+                <i class="fa-solid fa-headphones"></i> Thử
+              </button>
             </div>
           </div>
 
@@ -2431,7 +2453,7 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
     </main>
 
     <!-- COLUMN 3: RIGHT MASTERING & VOICE RACK (Always accessible on all screen sizes & DPI scales!) -->
-    <aside class="w-full lg:w-72 xl:w-80 border-t lg:border-t-0 lg:border-l border-white/10 bg-[#080d1a]/75 backdrop-blur-xl p-4 flex flex-col gap-5 lg:overflow-y-auto lg:max-h-[calc(100vh-68px)] shrink-0">
+    <aside class="w-full lg:w-72 xl:w-80 border-t lg:border-t-0 lg:border-l border-white/10 bg-[#080d1a]/75 backdrop-blur-xl p-4 flex flex-col gap-5 lg:overflow-y-auto lg:max-h-[calc(100vh-68px)] lg:shrink-0">
 
       <!-- Voice Mastering Settings Card -->
       <div class="glass-panel p-4 rounded-3xl flex flex-col gap-4">
@@ -2858,14 +2880,14 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
   <!-- Mammoth.js for Word (.docx) document parsing -->
   <script src="/mammoth.browser.min.js"></script>
   <!-- Quota Manager, Generation Timer & 8-Language Global i18n -->
-  <script src="quota_and_i18n.js?v=11.0"></script>
+  <script src="quota_and_i18n.js?v=11.2"></script>
   <!-- Main Studio Engine Logic -->
-  <script src="app.js?v=11.0"></script>
+  <script src="app.js?v=11.2"></script>
   <!-- Pro Studio Extensions (Private Vault, 110 Countries, Multi-Speaker Stem Studio, VietQR) -->
-  <script src="studio_pro.js?v=11.0"></script>
+  <script src="studio_pro.js?v=11.2"></script>
   <!-- Multilingual Audio & Video AI Narration Studio (MP3 / MP4 / YouTube / Douyin) -->
-  <script src="dubbing_studio.js?v=11.0"></script>
+  <script src="dubbing_studio.js?v=11.2"></script>
   <!-- Option 2 License Key, HWID Lock, Real Order/Bank Checkout & Owner Admin Console -->
-  <script src="license_client_ui.js?v=11.0"></script>
+  <script src="license_client_ui.js?v=11.2"></script>
 </body>
 </html>
