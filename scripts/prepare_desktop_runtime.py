@@ -47,7 +47,7 @@ def _download_cached(url: str, filename: str) -> str:
     return dest
 
 
-def prepare_python(target: str) -> str:
+def prepare_python(target: str, skip_pip: bool = False) -> str:
     py_dir = os.path.join(RUNTIME_DIR, "python")
     py_bin = os.path.join(py_dir, "python.exe" if target.startswith("win") else "bin/python3")
 
@@ -77,6 +77,10 @@ def prepare_python(target: str) -> str:
             tf.extractall(RUNTIME_DIR)
         if not os.path.exists(py_bin):
             raise RuntimeError(f"Expected python binary missing at {py_bin}")
+
+    if skip_pip:
+        print("[Skipping pip install] App will auto-bootstrap pip packages on first Windows launch.")
+        return py_bin
 
     req_file = os.path.join(BASE_DIR, "requirements.txt")
     print(f"[Installing pip dependencies] {py_bin} -m pip install -r {req_file}")
@@ -132,13 +136,19 @@ def main() -> None:
     parser.add_argument("--target", choices=["darwin-arm64", "win32-x64"], default=default_target)
     parser.add_argument("--license-url", default="https://voxly-license-master.onrender.com")
     parser.add_argument("--clean", action="store_true")
+    parser.add_argument("--skip-pip", action="store_true")
     args = parser.parse_args()
 
-    if args.clean and os.path.exists(RUNTIME_DIR):
+    marker = os.path.join(RUNTIME_DIR, ".target")
+    prev_target = open(marker).read().strip() if os.path.exists(marker) else ""
+    if (args.clean or (prev_target and prev_target != args.target)) and os.path.exists(RUNTIME_DIR):
         shutil.rmtree(RUNTIME_DIR)
     os.makedirs(RUNTIME_DIR, exist_ok=True)
+    with open(marker, "w", encoding="utf-8") as mf:
+        mf.write(args.target)
 
-    prepare_python(args.target)
+    auto_skip = args.skip_pip or (args.target == "win32-x64" and platform.system() != "Windows")
+    prepare_python(args.target, skip_pip=auto_skip)
     prepare_ffmpeg(args.target)
     prepare_client_config(args.license_url)
 

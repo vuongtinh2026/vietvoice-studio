@@ -66,6 +66,7 @@
       "client_config.json",
       "tutorials/**/*",
       "package.json",
+      "requirements.txt",
       "node_modules/**/*",
       "!node_modules/electron/**/*",
       "!node_modules/electron-builder/**/*",
