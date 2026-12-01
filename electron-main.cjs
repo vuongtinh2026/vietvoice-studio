@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const net = require('net');
-const { fork, spawn, execFileSync } = require('child_process');
+const { fork, execFileSync } = require('child_process');
 
 let mainWindow = null;
 let serverProcess = null;
@@ -49,96 +49,6 @@ function isServerRunning(port) {
   });
 }
 
-function resolveBundledPython(appDir, runtimeDir) {
-  const isWin = process.platform === 'win32';
-  const candidates = isWin
-    ? [
-        path.join(runtimeDir, 'runtime', 'python', 'python.exe'),
-        path.join(appDir, 'runtime', 'python', 'python.exe'),
-        path.join(appDir, 'venv', 'Scripts', 'python.exe')
-      ]
-    : [
-        path.join(runtimeDir, 'runtime', 'python', 'bin', 'python3'),
-        path.join(appDir, 'runtime', 'python', 'bin', 'python3'),
-        path.join(appDir, 'venv', 'bin', 'python3')
-      ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-  return null;
-}
-
-function setSplashStatus(msg) {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const safe = JSON.stringify(String(msg || ''));
-  mainWindow.webContents.executeJavaScript(
-    `var el=document.getElementById('voxly-splash-status');if(el)el.textContent=${safe};`
-  ).catch(() => {});
-}
-
-function ensurePythonDeps(appDir, dataDir, runtimeDir) {
-  return new Promise((resolve) => {
-    const pyBin = resolveBundledPython(appDir, runtimeDir);
-    const siteDir = path.join(dataDir, 'py_site');
-    const reqFile = path.join(appDir, 'requirements.txt');
-    if (!pyBin || !fs.existsSync(reqFile)) {
-      return resolve({});
-    }
-
-    const sep = process.platform === 'win32' ? ';' : ':';
-    const extraEnv = {
-      PYTHONUTF8: '1',
-      PYTHONIOENCODING: 'utf-8'
-    };
-    if (fs.existsSync(siteDir)) {
-      extraEnv.PYTHONPATH = process.env.PYTHONPATH ? `${siteDir}${sep}${process.env.PYTHONPATH}` : siteDir;
-    }
-
-    const checkArgs = ['-c', 'import vieneu, faster_whisper, yt_dlp, librosa, opencc'];
-    try {
-      execFileSync(pyBin, checkArgs, { env: { ...process.env, ...extraEnv }, stdio: 'ignore', timeout: 15000 });
-      return resolve(extraEnv);
-    } catch {}
-
-    // Auto-install required AI packages on first launch into writable userData/py_site!
-    try {
-      fs.mkdirSync(siteDir, { recursive: true });
-    } catch {}
-    extraEnv.PYTHONPATH = process.env.PYTHONPATH ? `${siteDir}${sep}${process.env.PYTHONPATH}` : siteDir;
-
-    setSplashStatus('Lần đầu mở trên máy mới: đang tự tải thư viện giọng nói AI & Whisper (~1–2 phút)...');
-    const pipProc = spawn(
-      pyBin,
-      ['-m', 'pip', 'install', '--no-cache-dir', '--disable-pip-version-check', '--target', siteDir, '-r', reqFile],
-      {
-        cwd: appDir,
-        env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
-        stdio: ['ignore', 'pipe', 'pipe']
-      }
-    );
-
-    const onLog = (chunk) => {
-      const lines = String(chunk || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-      const last = lines[lines.length - 1];
-      if (last) {
-        setSplashStatus(`Đang cài thư viện AI: ${last.slice(0, 72)}`);
-      }
-    };
-    pipProc.stdout.on('data', onLog);
-    pipProc.stderr.on('data', onLog);
-
-    pipProc.on('close', (code) => {
-      if (code === 0) {
-        setSplashStatus('Cài đặt thư viện AI hoàn tất! Đang mở Voxly Studio...');
-      } else {
-        setSplashStatus('Đang khởi động Voxly Studio (một số gói có thể cần kiểm tra mạng)...');
-      }
-      resolve(extraEnv);
-    });
-    pipProc.on('error', () => resolve(extraEnv));
-  });
-}
-
 async function startBackendServer() {
   if (!activePort) {
     activePort = await findFreePort(38420);
@@ -155,27 +65,37 @@ async function startBackendServer() {
     fs.mkdirSync(dataDir, { recursive: true });
   } catch {}
 
-  const pyExtraEnv = await ensurePythonDeps(appDir, dataDir, runtimeDir);
+  const logFile = path.join(dataDir, 'voxly-backend.log');
+  let logStream = null;
+  try {
+    logStream = fs.createWriteStream(logFile, { flags: 'a' });
+  } catch {}
 
   const serverPath = path.join(appDir, 'server.js');
+  // CRITICAL on Windows GUI Subsystem: NEVER use stdio: 'inherit' (no console handle -> crashes Node child!).
   serverProcess = fork(serverPath, [], {
     cwd: appDir,
     env: {
       ...process.env,
-      ...pyExtraEnv,
       PORT: String(activePort),
       FREE_DAEMON_PORT: String(daemonPort),
       VOXLY_APP_DIR: appDir,
       VOXLY_DATA_DIR: dataDir,
-      VOXLY_RUNTIME_DIR: runtimeDir
+      VOXLY_RUNTIME_DIR: runtimeDir,
+      PYTHONUTF8: '1',
+      PYTHONIOENCODING: 'utf-8'
     },
-    stdio: 'inherit'
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    windowsHide: true
   });
+
+  if (logStream && serverProcess.stdout) serverProcess.stdout.pipe(logStream, { end: false });
+  if (logStream && serverProcess.stderr) serverProcess.stderr.pipe(logStream, { end: false });
 
   serverProcess.on('exit', (code) => {
     serverProcess = null;
-    if (code && code !== 0) {
-      console.error(`[Voxly Desktop] Backend server exited with code ${code}`);
+    if (logStream) {
+      try { logStream.write(`[Voxly Desktop] Backend server exited with code ${code}\n`); } catch {}
     }
   });
 }
@@ -186,7 +106,7 @@ function killServerProcess() {
   serverProcess = null;
   try {
     if (process.platform === 'win32') {
-      execFileSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
+      execFileSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
     } else {
       process.kill(pid, 'SIGTERM');
     }
@@ -213,8 +133,8 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 1080,
-    minHeight: 720,
+    minWidth: 960,
+    minHeight: 680,
     title: 'Voxly Studio — Phòng Thu Giọng Nói AI & Dịch Phim 48kHz',
     backgroundColor: '#0b1022',
     icon: fs.existsSync(iconPng) ? iconPng : fallbackIcon,
@@ -226,24 +146,6 @@ function createWindow() {
   });
 
   mainWindow.loadURL(splashHtmlDataUrl());
-}
-
-async function waitAndLoadServer() {
-  const waitAndLoad = async (retries = 60) => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    const ready = await isServerRunning(activePort);
-    if (ready) {
-      mainWindow.loadURL(`http://127.0.0.1:${activePort}`);
-    } else if (retries > 0) {
-      setTimeout(() => waitAndLoad(retries - 1), 350);
-    } else {
-      dialog.showErrorBox(
-        'Voxly Studio',
-        'Không thể khởi động máy chủ nội bộ. Vui lòng tắt phần mềm diệt virus chặn cổng cục bộ hoặc mở lại ứng dụng.'
-      );
-    }
-  };
-  waitAndLoad();
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -253,6 +155,25 @@ async function waitAndLoadServer() {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+function waitAndLoadServer() {
+  const waitAndLoad = async (retries = 75) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const ready = await isServerRunning(activePort);
+    if (ready) {
+      mainWindow.loadURL(`http://127.0.0.1:${activePort}`);
+    } else if (retries > 0) {
+      setTimeout(() => waitAndLoad(retries - 1), 350);
+    } else {
+      const logHint = app.isPackaged ? path.join(app.getPath('userData'), 'voxly-backend.log') : 'server log';
+      dialog.showErrorBox(
+        'Voxly Studio',
+        `Không thể khởi động máy chủ nội bộ. Vui lòng kiểm tra phần mềm diệt virus hoặc xem chi tiết tại: ${logHint}`
+      );
+    }
+  };
+  waitAndLoad();
 }
 
 app.whenReady().then(async () => {

@@ -78,14 +78,43 @@ def prepare_python(target: str, skip_pip: bool = False) -> str:
         if not os.path.exists(py_bin):
             raise RuntimeError(f"Expected python binary missing at {py_bin}")
 
-    if skip_pip:
-        print("[Skipping pip install] App will auto-bootstrap pip packages on first Windows launch.")
-        return py_bin
-
     req_file = os.path.join(BASE_DIR, "requirements.txt")
-    print(f"[Installing pip dependencies] {py_bin} -m pip install -r {req_file}")
-    subprocess.run([py_bin, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"], check=True)
-    subprocess.run([py_bin, "-m", "pip", "install", "--no-cache-dir", "-r", req_file], check=True)
+    if target == "win32-x64" and platform.system() != "Windows":
+        win_site = os.path.join(py_dir, "Lib", "site-packages")
+        win_pkgs = [
+            "edge-tts>=7.0.0",
+            "piper-tts>=1.8.0",
+            "vieneu>=3.8.0",
+            "numpy>=1.24.0",
+            "faster-whisper>=1.1.0",
+            "yt-dlp>=2025.1.0",
+            "requests>=2.31.0",
+            "opencc-python-reimplemented>=0.1.7",
+            "librosa>=0.10.0",
+            "scikit-learn>=1.3.0",
+        ]
+        print(f"[Cross-installing Windows cp312-win_amd64 wheels -> {win_site}]")
+        subprocess.run(
+            [
+                sys.executable, "-m", "pip", "install",
+                "--no-cache-dir", "--only-binary=:all:",
+                "--platform", "win_amd64",
+                "--python-version", "3.12",
+                "--implementation", "cp",
+                "--abi", "cp312",
+                "--target", win_site,
+                "--upgrade",
+                *win_pkgs,
+            ],
+            check=True,
+        )
+    elif skip_pip:
+        print("[Skipping pip install]")
+        return py_bin
+    else:
+        print(f"[Installing pip dependencies] {py_bin} -m pip install -r {req_file}")
+        subprocess.run([py_bin, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"], check=True)
+        subprocess.run([py_bin, "-m", "pip", "install", "--no-cache-dir", "-r", req_file], check=True)
 
     # Strip __pycache__ & pip wheel caches inside standalone python to slim installer size
     for root, dirs, _files in os.walk(py_dir):

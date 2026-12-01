@@ -23,7 +23,7 @@ if [ -x "venv/bin/python3" ]; then
   PY_TOOL="venv/bin/python3"
 fi
 
-"$PY_TOOL" scripts/prepare_desktop_runtime.py --clean --target win32-x64 --skip-pip --license-url "$LICENSE_URL"
+"$PY_TOOL" scripts/prepare_desktop_runtime.py --clean --target win32-x64 --license-url "$LICENSE_URL"
 npx electron-builder --win nsis --x64
 
 echo "✅ Hoàn tất! File cài đặt Windows LAN nằm tại thư mục dist-desktop/"

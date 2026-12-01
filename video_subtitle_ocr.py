@@ -81,6 +81,8 @@ _ZH_VISUAL_OCR_FIXES: list[tuple[str, str]] = [
     ("干万别", "千万别"),
     ("干万要", "千万要"),
     ("成干上万", "成千上万"),
+    ("终干", "终于"),
+    ("仰最好", "你最好"),
     ("静止把子", "静止靶子"),
     ("静止難子", "静止靶子"),
     ("拿证汉怎么样", "拿证又怎么样"),
@@ -188,6 +190,8 @@ def _normalize_ocr_text(raw: str, is_zh_hint: bool = True) -> str:
         for wrong, right in _ZH_VISUAL_OCR_FIXES:
             if wrong in s:
                 s = s.replace(wrong, right)
+        # Fix stylized italic Chinese glyph '了' misread by OCR as digit '7' at clause/particle positions
+        s = re.sub(r"([\u4e00-\u9fff])7(?=(?:[没吗吧啊呀呢喽咯]|[\s，。？！、,.?!…]|$))", r"\1了", s)
     s = re.sub(r"\s+", " ", s).strip()
     if _WATERMARK_NOISE_RE.match(s):
         return ""

@@ -269,8 +269,11 @@
       </div>
     </aside>
 
+    <!-- CENTER + RIGHT RESPONSIVE WRAPPER (Keeps Voice Rack visible on 125%-150% scaled Windows laptops!) -->
+    <div class="flex-1 min-w-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden max-h-[calc(100vh-68px)]">
+
     <!-- COLUMN 2: CENTER FLAGSHIP WORKSPACE -->
-    <main class="flex-1 min-w-0 p-4 lg:p-6 overflow-y-auto max-h-[calc(100vh-68px)] flex flex-col gap-6">
+    <main class="flex-1 min-w-0 p-4 lg:p-6 lg:overflow-y-auto lg:max-h-[calc(100vh-68px)] flex flex-col gap-6">
 
       <!-- ================= VIEW 1: STUDIO SOẠN THẢO CHÍNH ================= -->
       <div id="viewStudio" class="content-view flex flex-col gap-6">
@@ -904,7 +907,7 @@
                 <span class="lang-only-global hidden">Pro Narration Translation AI Engine (Gemini / DeepSeek recommended for 15s cinema-grade translation):</span>
               </label>
               <select id="dubAiProviderSelect" class="w-full bg-slate-950 border border-purple-400/40 rounded-xl px-3 py-2 text-xs text-white font-semibold focus:outline-none focus:ring-1 focus:ring-purple-400 cursor-pointer">
-                <option value="gemini">💎 Google Gemini 3.8 Flash / Pro (Siêu tốc 15s • Xưng hô kịch tính chuẩn nhất • API Key)</option>
+                <option value="gemini">💎 Google Gemini 2.5 Flash / Pro (Chính thức • Siêu tốc 15s • Xưng hô điện ảnh chuẩn • API Key)</option>
                 <option value="deepseek">🚀 DeepSeek V3 (Vua dịch Trung-Việt điện ảnh 15s • Rẻ ~30đ/video • API Key)</option>
                 <option value="local">⚡ AI Thuyết Minh Nội Bộ 8B Pro (Nhanh gấp 3x • Chạy trên máy • Miễn phí)</option>
                 <option value="local_14b">✨ AI Thuyết Minh Nội Bộ 14B Chi Tiết (Chậm ~8–10p cho phim dài • Miễn phí)</option>
@@ -2427,8 +2430,8 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
 
     </main>
 
-    <!-- COLUMN 3: RIGHT MASTERING & VOICE RACK (Visible from lg: 1024px+) -->
-    <aside class="w-72 xl:w-80 border-l border-white/10 bg-[#080d1a]/75 backdrop-blur-xl p-4 hidden lg:flex flex-col gap-5 overflow-y-auto max-h-[calc(100vh-68px)] shrink-0">
+    <!-- COLUMN 3: RIGHT MASTERING & VOICE RACK (Always accessible on all screen sizes & DPI scales!) -->
+    <aside class="w-full lg:w-72 xl:w-80 border-t lg:border-t-0 lg:border-l border-white/10 bg-[#080d1a]/75 backdrop-blur-xl p-4 flex flex-col gap-5 lg:overflow-y-auto lg:max-h-[calc(100vh-68px)] shrink-0">
 
       <!-- Voice Mastering Settings Card -->
       <div class="glass-panel p-4 rounded-3xl flex flex-col gap-4">
@@ -2618,6 +2621,7 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
       </div>
 
     </aside>
+    </div>
 
   </div>
 
@@ -2854,14 +2858,14 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
   <!-- Mammoth.js for Word (.docx) document parsing -->
   <script src="/mammoth.browser.min.js"></script>
   <!-- Quota Manager, Generation Timer & 8-Language Global i18n -->
-  <script src="quota_and_i18n.js?v=9.7"></script>
+  <script src="quota_and_i18n.js?v=11.0"></script>
   <!-- Main Studio Engine Logic -->
-  <script src="app.js?v=9.7"></script>
+  <script src="app.js?v=11.0"></script>
   <!-- Pro Studio Extensions (Private Vault, 110 Countries, Multi-Speaker Stem Studio, VietQR) -->
-  <script src="studio_pro.js?v=9.7"></script>
+  <script src="studio_pro.js?v=11.0"></script>
   <!-- Multilingual Audio & Video AI Narration Studio (MP3 / MP4 / YouTube / Douyin) -->
-  <script src="dubbing_studio.js?v=10.9"></script>
+  <script src="dubbing_studio.js?v=11.0"></script>
   <!-- Option 2 License Key, HWID Lock, Real Order/Bank Checkout & Owner Admin Console -->
-  <script src="license_client_ui.js?v=9.7"></script>
+  <script src="license_client_ui.js?v=11.0"></script>
 </body>
 </html>

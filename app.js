@@ -1352,12 +1352,14 @@ function populateCheapTtsVoiceList(voicesList) {
       if (og.children.length > 0) voiceSelect.appendChild(og);
     });
 
-    if (prevSelected && filtered.some(v => v.id === prevSelected)) {
+    const canUsePriv = Boolean(typeof window.getOwnerToken === 'function' && window.getOwnerToken());
+    if (prevSelected && filtered.some(v => v.id === prevSelected) && (!prevSelected.startsWith('private-') || canUsePriv)) {
       voiceSelect.value = prevSelected;
     } else if (activeFilter === 'all' && !searchQuery && filtered.some(v => v.id === 'free-vi-ngoc-huyen')) {
       voiceSelect.value = 'free-vi-ngoc-huyen';
-    } else if (filtered.length > 0) {
-      voiceSelect.value = filtered[0].id;
+    } else {
+      const firstPublic = filtered.find(v => !v.id.startsWith('private-')) || filtered[0];
+      if (firstPublic) voiceSelect.value = firstPublic.id;
     }
     syncSelectedVoiceNoteAndSample();
     return;

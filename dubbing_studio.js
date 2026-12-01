@@ -72,25 +72,34 @@
   function normalizeOnlineUrl(raw) {
     const trimmed = String(raw || '').trim();
     if (!trimmed) return '';
+    let candidate = trimmed;
     // Extract embedded http(s) URL out of Douyin / TikTok / Bilibili app share text!
     const mHttp = trimmed.match(/https?:\/\/[^\s<>"'，。！？；：）】》]+/i);
     if (mHttp) {
-      return mHttp[0].replace(/[.,;!?)\]}'"]+$/, '');
+      candidate = mHttp[0].replace(/[.,;!?)\]}'"]+$/, '');
+    } else {
+      const mBare = trimmed.match(/(?:www\.|v\.|m\.)?(?:douyin\.com|iesdouyin\.com|youtube\.com|youtu\.be|tiktok\.com|vt\.tiktok\.com|fb\.watch)\/[^\s<>"'，。！？；：）】》]+/i);
+      if (mBare) {
+        candidate = `https://${mBare[0].replace(/[.,;!?)\]}'"]+$/, '')}`;
+      } else if (/^(www\.|m\.)/i.test(trimmed)) {
+        candidate = `https://${trimmed}`;
+      }
     }
-    const mBare = trimmed.match(/(?:www\.|v\.|m\.)?(?:douyin\.com|iesdouyin\.com|youtube\.com|youtu\.be|tiktok\.com|vt\.tiktok\.com|fb\.watch)\/[^\s<>"'，。！？；：）】》]+/i);
-    if (mBare) {
-      return `https://${mBare[0].replace(/[.,;!?)\]}'"]+$/, '')}`;
+    // Convert desktop Douyin feed URLs (/jingxuan?modal_id=..., /discover?modal_id=..., /user/...?modal_id=...) -> canonical /video/<id>
+    if (/(?:douyin\.com|iesdouyin\.com)/i.test(candidate)) {
+      const mModal = candidate.match(/[?&]modal_id=(\d{15,22})/);
+      if (mModal) {
+        return `https://www.douyin.com/video/${mModal[1]}`;
+      }
     }
-    if (/^(www\.|m\.)/i.test(trimmed)) {
-      return `https://${trimmed}`;
-    }
-    return trimmed;
+    return candidate;
   }
 
   const CLOUD_AI_MODELS = {
     gemini: [
-      { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Mới nhất • Siêu tốc & Cực chuẩn)' },
-      { value: 'gemini-pro-latest', label: 'Gemini Pro Mới Nhất (Biên Kịch Điện Ảnh Cao Cấp)' }
+      { value: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Chính thức • Siêu tốc ~10–15s & Chuẩn điện ảnh)' },
+      { value: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Ổn định • Hạn mức cao)' },
+      { value: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Biên Kịch Điện Ảnh Cao Cấp)' }
     ],
     deepseek: [
       { value: 'deepseek-chat', label: 'DeepSeek V3 (Trung-Việt Siêu Chuẩn)' }
@@ -211,8 +220,8 @@
     if (mdlSel) {
       let savedMdl = (() => { try { return localStorage.getItem(`voxly_dub_ai_model_${prov}`) || ''; } catch { return ''; } })();
       if (prov === 'gemini') {
-        if (savedMdl === 'gemini-2.5-flash' || savedMdl === 'gemini-2.0-flash') savedMdl = 'gemini-3.8-flash';
-        if (savedMdl === 'gemini-2.5-pro') savedMdl = 'gemini-pro-latest';
+        if (savedMdl === 'gemini-3.8-flash' || savedMdl === 'gemini-1.5-flash') savedMdl = 'gemini-2.5-flash';
+        if (savedMdl === 'gemini-pro-latest') savedMdl = 'gemini-2.5-pro';
       }
       mdlSel.innerHTML = models.map(m => `<option value="${m.value}">${esc(m.label)}</option>`).join('');
       if (savedMdl && models.some(m => m.value === savedMdl)) {

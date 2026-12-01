@@ -1072,13 +1072,20 @@ def dispatch_preview(
         ext = "wav"
         est_sec = max(0.5, (len(audio_bytes) - 44) / (TARGET_SR * 2))
     else:
-        single_p = polish_bilingual_for_vieneu(prompt.replace("...", ",").strip())
-        audio_f32 = run_vieneu_infer(single_p, model)
-        seg = trim_and_smooth_float32(audio_f32, TARGET_SR)
-        peak = float(np.max(np.abs(seg)))
-        if peak > 0.01:
-            seg = seg * (0.89 / peak)
-        audio_bytes = apply_rate_ffmpeg(encode_float32_to_wav_bytes(seg, TARGET_SR), rate_clamped)
+        try:
+            single_p = polish_bilingual_for_vieneu(prompt.replace("...", ",").strip())
+            audio_f32 = run_vieneu_infer(single_p, model)
+            seg = trim_and_smooth_float32(audio_f32, TARGET_SR)
+            peak = float(np.max(np.abs(seg)))
+            if peak > 0.01:
+                seg = seg * (0.89 / peak)
+            audio_bytes = apply_rate_ffmpeg(encode_float32_to_wav_bytes(seg, TARGET_SR), rate_clamped)
+        except Exception:
+            used_fallback = True
+            fb_edge = "vi-VN-NamMinhNeural" if info.get("gender") == "Nam" else "vi-VN-HoaiMyNeural"
+            audio_bytes = run_async(
+                synthesize_edge_48k(prompt, fb_edge, lang_code="vi", gender=info.get("gender", "Nữ"), rate=rate_clamped, pause_sec=0.25)
+            )
         mime = "audio/wav"
         ext = "wav"
         est_sec = max(0.5, (len(audio_bytes) - 44) / (TARGET_SR * 2))
@@ -1113,10 +1120,24 @@ def dispatch_synthesize(
     lang_code = info.get("language", "vi")
 
     if provider == "vieneu":
-        return synthesize_vieneu_48k(text, model, rate=rate, pause_sec=pause_sec)
+        try:
+            return synthesize_vieneu_48k(text, model, rate=rate, pause_sec=pause_sec)
+        except Exception as vn_err:
+            sys.stderr.write(f"[VieNeu Fallback -> Edge 48kHz] {vn_err}\n")
+            fb_edge = "vi-VN-NamMinhNeural" if info.get("gender") == "Nam" else "vi-VN-HoaiMyNeural"
+            return run_async(
+                synthesize_edge_48k(text, fb_edge, lang_code="vi", gender=info.get("gender", "Nữ"), rate=rate, pause_sec=pause_sec)
+            )
     elif provider == "piper":
-        with _PIPER_LOCK:
-            return synthesize_piper_mastered_48k(text, model, rate=rate, pause_sec=pause_sec)
+        try:
+            with _PIPER_LOCK:
+                return synthesize_piper_mastered_48k(text, model, rate=rate, pause_sec=pause_sec)
+        except Exception as pp_err:
+            sys.stderr.write(f"[Piper Fallback -> Edge 48kHz] {pp_err}\n")
+            fb_edge = "vi-VN-NamMinhNeural" if info.get("gender") == "Nam" else "vi-VN-HoaiMyNeural"
+            return run_async(
+                synthesize_edge_48k(text, fb_edge, lang_code=lang_code, gender=info.get("gender", "Nữ"), rate=rate, pause_sec=pause_sec)
+            )
     elif provider == "edge":
         # Lock-free async I/O on persistent background loop!
         return run_async(

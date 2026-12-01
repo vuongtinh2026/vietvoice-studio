@@ -1408,8 +1408,13 @@ def transcribe_and_translate_media(
                 ocr_res = {"usable": False, "avgConf": 0.0, "coverageRatio": 0.0, "segments": []}
             cinema_translator._check_not_cancelled(my_job_gen)
 
-        # If crisp hard-subtitles cover the video timeline (>= 42% span coverage), use them directly!
-        if ocr_res.get("usable") and float(ocr_res.get("coverageRatio") or 0.0) >= 0.42:
+        # Only trust hard-subtitle OCR directly when BOTH confidence & timeline coverage are genuinely crisp!
+        # Otherwise use Whisper Large-v3-Turbo audio speech recognition to avoid stylized-font OCR typos (e.g. '了' -> '7').
+        if (
+            ocr_res.get("usable")
+            and float(ocr_res.get("avgConf") or 0.0) >= 0.88
+            and float(ocr_res.get("coverageRatio") or 0.0) >= 0.68
+        ):
             segs = [
                 {
                     "start": s["start"],
@@ -2548,6 +2553,9 @@ def download_online_video_url(
             pass
 
     if _is_douyin_url(clean_url):
+        dy_id = _extract_douyin_id_from_str(clean_url)
+        if dy_id:
+            clean_url = f"https://www.douyin.com/video/{dy_id}"
         try:
             res_meta = _download_douyin_media(clean_url, cache_prefix=cache_prefix, mode=mode, ffmpeg_bin=ffmpeg_bin)
             try:

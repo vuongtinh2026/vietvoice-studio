@@ -212,8 +212,14 @@ function startFreeDaemon() {
     freeDaemonProc = spawn(PYTHON_BIN, [ENGINE_FREE_SCRIPT, 'daemon', String(FREE_DAEMON_PORT)], {
       cwd: APP_DIR,
       env: buildPythonSpawnEnv(),
-      stdio: ['ignore', 'ignore', 'inherit']
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true
     });
+    if (freeDaemonProc.stderr) {
+      freeDaemonProc.stderr.on('data', chunk => {
+        try { process.stderr.write(chunk); } catch {}
+      });
+    }
     freeDaemonProc.on('exit', (code) => {
       console.warn(`[Free Daemon] Exited with code ${code}. Auto-restarting in 2s...`);
       freeDaemonProc = null;
@@ -244,9 +250,17 @@ process.on('SIGINT', () => {
   process.exit(0);
 });
 
+function filterCustomerSafeVoices(list) {
+  const arr = Array.isArray(list) ? list : [];
+  if (licenseMgr.getClientConfig().isCustomerClient) {
+    return arr.filter(v => !v.isPrivate && !String(v.id || '').startsWith('private-'));
+  }
+  return arr;
+}
+
 async function getVoicesFree() {
   if (cachedFreeVoices && cachedFreeVoices.length > 0) {
-    return cachedFreeVoices;
+    return filterCustomerSafeVoices(cachedFreeVoices);
   }
   try {
     const res = await fetch(`http://127.0.0.1:${FREE_DAEMON_PORT}/voices`);
@@ -254,7 +268,7 @@ async function getVoicesFree() {
       const data = await res.json();
       if (data.voices && data.voices.length > 0) {
         cachedFreeVoices = data.voices;
-        return cachedFreeVoices;
+        return filterCustomerSafeVoices(cachedFreeVoices);
       }
     }
   } catch {}
@@ -271,7 +285,7 @@ async function getVoicesFree() {
       try {
         const data = JSON.parse(out);
         cachedFreeVoices = data.voices || [];
-        resolve(cachedFreeVoices);
+        resolve(filterCustomerSafeVoices(cachedFreeVoices));
       } catch (e) {
         reject(e);
       }
@@ -1238,21 +1252,29 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      // Map legacy voice IDs (e.g. vi-VN-HoaiMyNeural) cleanly onto built-in 48kHz Studio Engine so batch/Word tabs NEVER hit HTTP 500!
+      const legacyVoiceMap = {
+        'vi-vn-hoaimyneural': 'free-vi-hoaimy',
+        'vi-vn-namminhneural': 'free-vi-namminh'
+      };
+      const mappedVoice = legacyVoiceMap[String(voice || '').toLowerCase()]
+        || ((!voice.startsWith('vi-pro-') && !payload.key && !voice.startsWith('free-') && !voice.startsWith('private-')) ? 'free-vi-ngoc-huyen' : voice);
+
       // Support free open source & private cloned voices directly via same endpoint (returns WAV 48kHz)
-      if (voice.startsWith('free-') || voice.startsWith('private-')) {
+      if (mappedVoice.startsWith('free-') || mappedVoice.startsWith('private-')) {
         if (!cachedFreeVoices) {
           await getVoicesFree().catch(() => {});
         }
         const pause = pauses?.sentence ? parseFloat(pauses.sentence) : 0.40;
-        console.log(`[Studio Engine via Synthesize] Synthesizing ${text.length} chars (Voice: ${voice})...`);
-        const result = await synthesizeFree(text, voice, rate, pause, ownerToken);
+        console.log(`[Studio Engine via Synthesize] Synthesizing ${text.length} chars (Voice: ${mappedVoice})...`);
+        const result = await synthesizeFree(text, mappedVoice, rate, pause, ownerToken);
         const committed = await verifyAndConsumeLicenseQuota(req, payload, charCost, false);
         const respHeaders = attachQuotaHeaders({
           'Content-Type': 'audio/wav',
           'Content-Length': result.audio.length,
           'X-Audio-Seconds': result.seconds.toFixed(1),
-          'X-Audio-Voice': voice,
-          'X-Voice-Name': encodeURIComponent(result.voice.name || voice),
+          'X-Audio-Voice': mappedVoice,
+          'X-Voice-Name': encodeURIComponent(result.voice.name || mappedVoice),
           'X-Total-Chunks': '1'
         }, committed);
         res.writeHead(200, respHeaders);

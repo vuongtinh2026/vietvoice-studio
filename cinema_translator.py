@@ -527,6 +527,8 @@ def preclean_source_dialogue_line(text: str, source_lang: str = "auto") -> str:
     is_zh = sl.startswith("zh") or (not is_non_zh_explicit and not has_kana_or_hangul and bool(re.search(r"[\u4e00-\u9fff]", t)))
     if is_zh:
         t = _to_simplified(t)
+        t = re.sub(r"([\u4e00-\u9fff])7(?=(?:[没吗吧啊呀呢喽咯]|[\s，。？！、,.?!…]|$))", r"\1了", t)
+        t = t.replace("终干", "终于").replace("仰最好", "你最好")
         for wrong, right in _ZH_ASR_HOMOPHONE_FIXES:
             if wrong in t:
                 t = t.replace(wrong, right)
@@ -785,29 +787,27 @@ def _run_cloud_llm_prompt(
         raise ValueError("Thiếu API Key cho AI Đám Mây!")
 
     if prov == "gemini":
-        req_mdl = (model_name or "gemini-3.8-flash").strip()
+        req_mdl = (model_name or "gemini-2.5-flash").strip()
         if req_mdl.startswith("models/"):
             req_mdl = req_mdl[len("models/"):]
+        if req_mdl in ("gemini-3.8-flash", "gemini-1.5-flash"):
+            req_mdl = "gemini-2.5-flash"
+        elif req_mdl in ("gemini-3.8-pro", "gemini-3-pro", "gemini-pro-latest"):
+            req_mdl = "gemini-2.5-pro"
         want_pro = "pro" in req_mdl.lower()
         key_fp = hashlib.sha256(key.encode("utf-8", errors="ignore")).hexdigest()[:16]
         cache_key = (key_fp, req_mdl)
 
-        # Build prioritized (endpoint_template, model_id) queue.
-        # Both AIza... and Google AI Studio AQ.Ab... auth keys work natively on generativelanguage.googleapis.com;
-        # aiplatform.googleapis.com stays as fallback for Vertex AI Express keys.
+        # Build prioritized (endpoint_template, model_id) queue using REAL official Gemini models (zero fake 404 round-trips!)
         gl_tpl = "https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
         vx_tpl = "https://aiplatform.googleapis.com/v1/publishers/google/models/{m}:generateContent"
         endpoints = [gl_tpl, vx_tpl]
 
         initial_models: list[str] = []
-        if req_mdl in ("", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
-            initial_models.extend(["gemini-3.8-flash", "gemini-flash-latest", req_mdl or "gemini-2.5-flash"])
-        elif req_mdl in ("gemini-2.5-pro", "gemini-pro-latest", "gemini-3-pro", "gemini-3.8-pro"):
-            initial_models.extend(["gemini-pro-latest", "gemini-2.5-pro", "gemini-3.8-flash"])
+        if want_pro:
+            initial_models.extend([req_mdl, "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"])
         else:
-            initial_models.append(req_mdl)
-            if "gemini-3.8-flash" not in initial_models:
-                initial_models.append("gemini-3.8-flash")
+            initial_models.extend([req_mdl, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"])
 
         # Generous output budget so thinking tokens never truncate Vietnamese output.
         gemini_max_out = max(int(max_tokens) * 2, 8192)
@@ -1084,7 +1084,7 @@ def _extract_character_bible(
     sig = hashlib.sha256(
         json.dumps(
             {
-                "v": 16,
+                "v": 17,
                 "eng": engine_sig,
                 "g": genre,
                 "n": len(cleaned_inputs),
@@ -1093,7 +1093,7 @@ def _extract_character_bible(
             ensure_ascii=False,
         ).encode("utf-8")
     ).hexdigest()[:20]
-    bible_path = os.path.join(cache_dir, f"char_bible_v16_{sig}.txt")
+    bible_path = os.path.join(cache_dir, f"char_bible_v17_{sig}.txt")
     if os.path.exists(bible_path):
         try:
             cached = open(bible_path, "r", encoding="utf-8").read().strip()
@@ -1109,14 +1109,14 @@ def _extract_character_bible(
         if t and idx not in seen and not is_pure_vocalization_source(t):
             seen.add(idx)
             anc = nmt_anchors[idx] if idx < len(nmt_anchors) else ""
-            picked.append(f"({idx + 1}) {t} | {anc}")
+            picked.append(f"({idx + 1}) {t}" + (f" | {anc}" if anc and anc != t else ""))
     for idx, t in enumerate(cleaned_inputs):
         if idx in seen or not t or is_pure_vocalization_source(t):
             continue
         if _CHAR_CLUE_RE.search(t):
             seen.add(idx)
             anc = nmt_anchors[idx] if idx < len(nmt_anchors) else ""
-            picked.append(f"({idx + 1}) {t} | {anc}")
+            picked.append(f"({idx + 1}) {t}" + (f" | {anc}" if anc and anc != t else ""))
             if len(picked) >= 22:
                 break
 
@@ -1250,9 +1250,23 @@ def translate_cinema_lines_with_roles(
     cache_dir = os.path.join(tempfile.gettempdir(), "voxly_dub_sessions")
     os.makedirs(cache_dir, exist_ok=True)
 
-    # ---------------- Fast NMT Baseline (safety anchor + non-VI target fallback) ----------------
-    nmt_anchors: list[str] = list(cleaned_inputs)
-    if nmt_fallback_fn is not None:
+    # ---------------- Choose AI Director Engine FIRST so Cloud AI skips slow/noisy Google NMT! ----------------
+    prov_clean = (ai_provider or "local").strip().lower()
+    env_key_map = {
+        "gemini": os.environ.get("VOXLY_GEMINI_API_KEY", "").strip() or os.environ.get("GEMINI_API_KEY", "").strip(),
+        "deepseek": os.environ.get("VOXLY_DEEPSEEK_API_KEY", "").strip() or os.environ.get("DEEPSEEK_API_KEY", "").strip(),
+        "openai": os.environ.get("VOXLY_OPENAI_API_KEY", "").strip() or os.environ.get("OPENAI_API_KEY", "").strip(),
+    }
+    eff_api_key = (ai_api_key or "").strip() or env_key_map.get(prov_clean, "")
+    srv_def_prov = os.environ.get("VOXLY_SERVER_DEFAULT_PROVIDER", "").strip().lower()
+    if prov_clean == "local" and srv_def_prov in env_key_map and env_key_map[srv_def_prov]:
+        prov_clean = srv_def_prov
+        eff_api_key = env_key_map[srv_def_prov]
+    use_cloud_ai = prov_clean in ("gemini", "openai", "deepseek") and bool(eff_api_key)
+
+    # ---------------- Fast NMT Baseline (ONLY when NOT using Cloud AI, so Google Translate never poisons Gemini/DeepSeek!) ----------------
+    nmt_anchors: list[str] = [""] * total_lines if (is_vi_target and use_cloud_ai) else list(cleaned_inputs)
+    if nmt_fallback_fn is not None and not (is_vi_target and use_cloud_ai):
         pending_nmt: list[int] = []
         for idx, src_line in enumerate(cleaned_inputs):
             bare = src_line.strip().rstrip("。！？!?.，,、？ ")
@@ -1331,21 +1345,6 @@ def translate_cinema_lines_with_roles(
                     for orig_i, val in pairs:
                         nmt_anchors[orig_i] = val
 
-    # ---------------- Choose AI Director Engine: Cloud Pro API (UI key OR server env key) vs Local MLX ----------------
-    prov_clean = (ai_provider or "local").strip().lower()
-    env_key_map = {
-        "gemini": os.environ.get("VOXLY_GEMINI_API_KEY", "").strip() or os.environ.get("GEMINI_API_KEY", "").strip(),
-        "deepseek": os.environ.get("VOXLY_DEEPSEEK_API_KEY", "").strip() or os.environ.get("DEEPSEEK_API_KEY", "").strip(),
-        "openai": os.environ.get("VOXLY_OPENAI_API_KEY", "").strip() or os.environ.get("OPENAI_API_KEY", "").strip(),
-    }
-    eff_api_key = (ai_api_key or "").strip() or env_key_map.get(prov_clean, "")
-    # Optional commercial server default: if UI is left on 'local' AND operator explicitly sets VOXLY_SERVER_DEFAULT_PROVIDER
-    srv_def_prov = os.environ.get("VOXLY_SERVER_DEFAULT_PROVIDER", "").strip().lower()
-    if prov_clean == "local" and srv_def_prov in env_key_map and env_key_map[srv_def_prov]:
-        prov_clean = srv_def_prov
-        eff_api_key = env_key_map[srv_def_prov]
-    use_cloud_ai = prov_clean in ("gemini", "openai", "deepseek") and bool(eff_api_key)
-
     def _execute_director_pipeline(
         run_prompt_fn: Callable[[str, str, int], str],
         engine_sig: str,
@@ -1382,7 +1381,7 @@ def translate_cinema_lines_with_roles(
                 except Exception as cloud_e:
                     cloud_consecutive_fails += 1
                     print(f"[CinemaTranslator] Primary AI transient issue ({stage_label}): {cloud_e}", flush=True)
-                    if cloud_consecutive_fails >= 2 and fallback_prompt_fn is not None:
+                    if cloud_consecutive_fails >= 4 and fallback_prompt_fn is not None:
                         prefer_fallback_rest = True
             if fallback_prompt_fn is not None:
                 if status_cb is not None:
@@ -1448,7 +1447,7 @@ def translate_cinema_lines_with_roles(
             q_sig = hashlib.sha256(
                 json.dumps(
                     {
-                        "v": 18,
+                        "v": 19,
                         "eng": engine_sig,
                         "g": genre,
                         "bh": bible_hash,
@@ -1459,7 +1458,7 @@ def translate_cinema_lines_with_roles(
                     ensure_ascii=False,
                 ).encode("utf-8")
             ).hexdigest()[:20]
-            q_cache_file = os.path.join(cache_dir, f"tr_nar_v18_{q_sig}.json")
+            q_cache_file = os.path.join(cache_dir, f"tr_nar_v19_{q_sig}.json")
 
             if os.path.exists(q_cache_file):
                 try:
@@ -1492,7 +1491,7 @@ def translate_cinema_lines_with_roles(
 
             ref_lbl = "Gợi ý" if genre == "ja_cinema" else "Tham khảo"
             numbered_in = "\n".join(
-                f"[{k + 1}] {b_srcs[k]} ({ref_lbl}: {b_ancs[k]})"
+                f"[{k + 1}] {b_srcs[k]}" + (f" ({ref_lbl}: {b_ancs[k]})" if b_ancs[k] and b_ancs[k] != b_srcs[k] else "")
                 for k in range(len(b_srcs))
             )
             user_msg = (
@@ -1500,7 +1499,7 @@ def translate_cinema_lines_with_roles(
                 f"Dịch thuyết minh {len(b_srcs)} câu sau sang Tiếng Việt gọn, tự nhiên, đúng xưng hô kịch tính "
                 f"(xuất đúng `[1] ...` đến `[{len(b_srcs)}] ...`):\n{numbered_in}{lookahead}"
             )
-            est_toks = max(620, sum(len(x) for x in b_ancs) + len(b_srcs) * 22 + 220)
+            est_toks = max(720, sum(max(len(b_ancs[i]), len(b_srcs[i]) * 4) for i in range(len(b_srcs))) + len(b_srcs) * 22 + 220)
             raw_out = _call_with_resilience(sys_msg, user_msg, min(5200, est_toks), f"đợt {b_idx}/{total_batches}")
 
             def _parse_batch_lines(raw_text_in: str) -> dict[int, str]:
@@ -1525,7 +1524,7 @@ def translate_cinema_lines_with_roles(
                         target_lang=target_lang,
                         is_hostile=line_hostile,
                     )
-                    anc_len = max(14, len(b_ancs[k_i]))
+                    anc_len = max(18, len(b_ancs[k_i]) if b_ancs[k_i] else len(b_srcs[k_i]) * 5)
                     if (
                         cand_txt
                         and not cjk_leak_re.search(cand_txt)
@@ -1560,8 +1559,14 @@ def translate_cinema_lines_with_roles(
                     if is_zh_source and bare_s in _ZH_EXACT_SHORT_UTTERANCES_VI:
                         chosen = _ZH_EXACT_SHORT_UTTERANCES_VI[bare_s]
                     else:
+                        fb_anc = b_ancs[k]
+                        if not fb_anc and nmt_fallback_fn is not None:
+                            try:
+                                fb_anc, _ = nmt_fallback_fn(b_srcs[k], sl_query, target_lang)
+                            except Exception:
+                                fb_anc = b_srcs[k]
                         chosen = _polish_vietnamese_cinema_line(
-                            b_ancs[k],
+                            fb_anc or b_srcs[k],
                             genre=genre,
                             target_lang=target_lang,
                             is_hostile=line_hostile,
@@ -1643,12 +1648,12 @@ def translate_cinema_lines_with_roles(
                 pass
         return results_txt, results_roles
 
-    # Route 1: Pro Cloud AI Director (Gemini 3.8 Flash/Pro, OpenAI GPT-4o, DeepSeek V3)
-    # with automatic seamless Apple Silicon 8B Pro local fallback on HTTP 503 / 429 / safety blocks!
+    # Route 1: Pro Cloud AI Director (Gemini 2.5 Flash/Pro, OpenAI GPT-4o, DeepSeek V3)
+    # with automatic seamless Apple Silicon 8B Pro local fallback on sustained outages!
     if is_vi_target and use_cloud_ai:
-        mdl_lbl = (ai_model or ("gemini-3.8-flash" if prov_clean == "gemini" else ("deepseek-chat" if prov_clean == "deepseek" else "gpt-4o-mini"))).strip()
-        if prov_clean == "gemini" and mdl_lbl in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
-            mdl_lbl = "gemini-3.8-flash"
+        mdl_lbl = (ai_model or ("gemini-2.5-flash" if prov_clean == "gemini" else ("deepseek-chat" if prov_clean == "deepseek" else "gpt-4o-mini"))).strip()
+        if prov_clean == "gemini" and mdl_lbl in ("gemini-3.8-flash", "gemini-1.5-flash"):
+            mdl_lbl = "gemini-2.5-flash"
         cloud_batch_sz = 42 if prov_clean == "gemini" else 36
 
         def _lazy_local_mlx_fallback(s_m: str, u_m: str, mt: int) -> str:
