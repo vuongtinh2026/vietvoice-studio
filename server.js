@@ -607,14 +607,35 @@ function getClientIp(req) {
 }
 
 /**
- * Enforces License Key + Hardware ID (HWID) + Server-Side Character Quota!
+ * Fast ffprobe duration probe (ms) so dubbing minute quota can be enforced BEFORE running Whisper!
+ */
+function probeMediaDurationSec(filePath) {
+  return new Promise(resolve => {
+    if (!filePath || !fs.existsSync(filePath)) return resolve(0);
+    execFile(
+      FFPROBE_BIN,
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', filePath],
+      { timeout: 8000 },
+      (err, stdout) => {
+        if (err) return resolve(0);
+        const val = parseFloat(String(stdout || '').trim());
+        resolve(Number.isFinite(val) && val > 0 ? val : 0);
+      }
+    );
+  });
+}
+
+/**
+ * Enforces License Key + Hardware ID (HWID) + Server-Side Character & Dubbing Minute Quota + Voice Clone Gate!
  * - In Customer Client Mode (`client_config.json -> isCustomerClient: true`), verifies remotely against Owner's Master Server!
  * - On Master Server, verifies & deducts directly in `license_db/licenses.json`!
  */
-async function verifyAndConsumeLicenseQuota(req, payload = {}, chars = 0, dryRun = false) {
+async function verifyAndConsumeLicenseQuota(req, payload = {}, chars = 0, dryRun = false, opts = {}) {
   const clientCfg = licenseMgr.getClientConfig();
   const localHw = licenseMgr.getLocalMachineHardwareInfo();
   const licenseKey = (req.headers['x-license-key'] || payload.licenseKey || '').toString().trim();
+  const dubSeconds = Math.max(0, Math.round(Number(opts.dubSeconds || 0) || 0));
+  const requireVoiceClone = Boolean(opts.requireVoiceClone);
 
   if (clientCfg.isCustomerClient) {
     // Unforgeable: Customer Client ALWAYS sends its own OS physical HWID to Owner's Master Server!
@@ -627,6 +648,8 @@ async function verifyAndConsumeLicenseQuota(req, payload = {}, chars = 0, dryRun
           hwid: localHw.hwid,
           machineLabel: localHw.machineLabel,
           chars,
+          dubSeconds,
+          requireVoiceClone,
           dryRun
         })
       });
@@ -651,6 +674,8 @@ async function verifyAndConsumeLicenseQuota(req, payload = {}, chars = 0, dryRun
     machineLabel: incomingLabel,
     clientIp: getClientIp(req),
     chars,
+    dubSeconds,
+    requireVoiceClone,
     dryRun
   });
 }
@@ -658,9 +683,14 @@ async function verifyAndConsumeLicenseQuota(req, payload = {}, chars = 0, dryRun
 function attachQuotaHeaders(headersObj, licState) {
   if (!licState || !licState.ok) return headersObj;
   headersObj['X-License-Mode'] = licState.mode || 'hwid_trial';
+  headersObj['X-License-Plan-Id'] = licState.planId || 'free';
   headersObj['X-License-Used'] = String(licState.usedChars || 0);
   headersObj['X-License-Max'] = String(licState.maxChars || 100000);
   headersObj['X-License-Remaining'] = licState.unlimited ? 'UNLIMITED' : String(licState.remainingChars ?? 0);
+  headersObj['X-License-Dub-Used'] = String(licState.usedDubSeconds || 0);
+  headersObj['X-License-Dub-Max'] = licState.unlimited ? 'UNLIMITED' : String(licState.maxDubSeconds ?? 300);
+  headersObj['X-License-Dub-Remaining'] = licState.unlimited ? 'UNLIMITED' : String(licState.remainingDubSeconds ?? 0);
+  headersObj['X-License-Allow-Clone'] = licState.allowVoiceClone ? '1' : '0';
   headersObj['X-License-Plan'] = encodeURIComponent(licState.planName || '');
   headersObj['X-License-Hwid'] = licState.hwid || '';
   return headersObj;
@@ -714,7 +744,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Owner-Token, X-Audio-Bitrate, X-License-Key, X-Client-HWID, X-Client-Machine, X-Simulated-HWID, X-Simulated-Machine, X-File-Name, X-Source-Lang, X-Target-Lang, X-Ai-Provider, X-Ai-Api-Key, X-Ai-Model, X-Multi-Voice, X-Start-Sec, X-End-Sec, X-Range-Mode');
-  res.setHeader('Access-Control-Expose-Headers', 'X-Audio-Seconds, X-Audio-Voice, X-Voice-Name, X-Total-Chunks, X-License-Mode, X-License-Used, X-License-Max, X-License-Remaining, X-License-Plan, X-License-Hwid');
+  res.setHeader('Access-Control-Expose-Headers', 'X-Audio-Seconds, X-Audio-Voice, X-Voice-Name, X-Total-Chunks, X-License-Mode, X-License-Plan-Id, X-License-Used, X-License-Max, X-License-Remaining, X-License-Dub-Used, X-License-Dub-Max, X-License-Dub-Remaining, X-License-Allow-Clone, X-License-Plan, X-License-Hwid');
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -828,6 +858,8 @@ const server = http.createServer(async (req, res) => {
         machineLabel: payload.machineLabel || 'Máy khách từ xa',
         clientIp: getClientIp(req),
         chars: Number(payload.chars) || 0,
+        dubSeconds: Number(payload.dubSeconds) || 0,
+        requireVoiceClone: Boolean(payload.requireVoiceClone),
         dryRun: Boolean(payload.dryRun)
       });
       res.writeHead(result.ok ? 200 : (result.status || 403), { 'Content-Type': 'application/json; charset=utf-8' });
@@ -866,7 +898,7 @@ const server = http.createServer(async (req, res) => {
 
       const order = licenseMgr.createOrder({
         planId: payload.planId || '',
-        amountVnd: Number(payload.amountVnd) || 25000,
+        amountVnd: Number(payload.amountVnd) || 35000,
         customerName: payload.customerName || '',
         customerContact: payload.customerContact || '',
         clientHwid: payload.clientHwid || localHw.hwid,
@@ -1059,9 +1091,26 @@ const server = http.createServer(async (req, res) => {
       if (ownerToken) headers['X-Owner-Token'] = ownerToken;
 
       let fetchOpts = { method: target.method, headers };
+      let payload = {};
       if (target.method === 'POST') {
-        const payload = await readJsonBody(req);
+        payload = await readJsonBody(req);
         fetchOpts.body = JSON.stringify(payload);
+      }
+
+      // Enforce Plan Gate for Voice Cloning: Free plan (0đ) does NOT include Voice Cloning!
+      // Owner on their own Master machine (not customer build & not 2nd-PC test) with valid Owner Token is allowed.
+      if (subRoute === 'enroll') {
+        const clientCfg = licenseMgr.getClientConfig();
+        const isSimTest = Boolean(req.headers['x-simulated-hwid']);
+        const isMasterOwner = !clientCfg.isCustomerClient && !isSimTest && (await verifyOwnerAuthorized(ownerToken));
+        if (!isMasterOwner) {
+          const cloneCheck = await verifyAndConsumeLicenseQuota(req, payload, 0, true, { requireVoiceClone: true });
+          if (!cloneCheck.ok) {
+            res.writeHead(cloneCheck.status || 403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ success: false, code: cloneCheck.code || 'VOICE_CLONE_NOT_ALLOWED', error: cloneCheck.error }));
+            return;
+          }
+        }
       }
 
       const dRes = await fetch(`http://127.0.0.1:${FREE_DAEMON_PORT}${target.path}`, fetchOpts);
@@ -1445,6 +1494,15 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      // Pre-check remaining dubbing minutes before downloading/transcribing!
+      const requestedRangeSec = (endSec > startSec) ? Math.ceil(endSec - startSec) : 1;
+      const dubPreCheck = await verifyAndConsumeLicenseQuota(req, payload, 0, true, { dubSeconds: requestedRangeSec });
+      if (!dubPreCheck.ok) {
+        res.writeHead(dubPreCheck.status || 402, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ success: false, code: dubPreCheck.code, error: dubPreCheck.error }));
+        return;
+      }
+
       const runYoutubeJob = async () => {
         const dRes = await callFreeDaemonJson('/dub/youtube-transcribe-translate', 'POST', {
           url: ytUrl,
@@ -1463,6 +1521,17 @@ const server = http.createServer(async (req, res) => {
         const data = dRes.data || {};
         if (!dRes.ok || !data.success) {
           throw new Error(data.error || `Lỗi tải & nhận diện link video (HTTP ${dRes.status})`);
+        }
+
+        // Verify actual downloaded/effective duration against remaining monthly dubbing minute cap!
+        const actualDur = Array.isArray(data.narrationWindow) && data.narrationWindow.length === 2
+          ? Math.max(1, Number(data.narrationWindow[1]) - Number(data.narrationWindow[0]))
+          : Math.max(1, Number(data.durationSec || 0));
+        const durCheck = await verifyAndConsumeLicenseQuota(req, payload, 0, true, { dubSeconds: Math.ceil(actualDur) });
+        if (!durCheck.ok) {
+          const e = new Error(durCheck.error || 'Vượt hạn mức phút dịch audio/video của gói!');
+          e.status = durCheck.status || 402;
+          throw e;
         }
 
         const sessionId = `ytdub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -1568,6 +1637,16 @@ const server = http.createServer(async (req, res) => {
     const mediaPath = path.join(dubDir, `${sessionId}_orig${rawExt}`);
 
     try {
+      // Pre-check remaining monthly dubbing minutes before reading large upload!
+      const requestedRangeSec = (endSec > startSec) ? Math.ceil(endSec - startSec) : 1;
+      const dubPreCheck = await verifyAndConsumeLicenseQuota(req, {}, 0, true, { dubSeconds: requestedRangeSec });
+      if (!dubPreCheck.ok) {
+        req.resume();
+        res.writeHead(dubPreCheck.status || 402, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ success: false, code: dubPreCheck.code, error: dubPreCheck.error }));
+        return;
+      }
+
       await new Promise((resolve, reject) => {
         let total = 0;
         const maxUploadBytes = 4000 * 1024 * 1024; // 4.0 GB for 3-5+ hour feature films
@@ -1585,6 +1664,21 @@ const server = http.createServer(async (req, res) => {
         ws.on('error', reject);
         req.on('error', reject);
       });
+
+      // Instant ffprobe duration check (<80ms) so over-quota videos fail fast BEFORE running Whisper!
+      const probedDurSec = await probeMediaDurationSec(mediaPath);
+      const effectiveDurSec = (endSec > startSec)
+        ? Math.min(probedDurSec || (endSec - startSec), endSec - startSec)
+        : probedDurSec;
+      if (effectiveDurSec > 0) {
+        const durCheck = await verifyAndConsumeLicenseQuota(req, {}, 0, true, { dubSeconds: Math.ceil(effectiveDurSec) });
+        if (!durCheck.ok) {
+          try { fs.unlinkSync(mediaPath); } catch {}
+          res.writeHead(durCheck.status || 402, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ success: false, code: durCheck.code, error: durCheck.error }));
+          return;
+        }
+      }
 
       const runTranscribeJob = async () => {
         const dRes = await callFreeDaemonJson('/dub/transcribe-translate', 'POST', {
@@ -1747,18 +1841,6 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      const charCost = spokenOnlyText ? spokenOnlyText.length : 1;
-      const preCheck = await verifyAndConsumeLicenseQuota(req, payload, charCost, true);
-      if (!preCheck.ok) {
-        res.writeHead(preCheck.status || 403, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ success: false, code: preCheck.code, error: preCheck.error }));
-        return;
-      }
-
-      if (!cachedFreeVoices) {
-        await getVoicesFree().catch(() => {});
-      }
-
       const dubDir = DUB_SESSIONS_DIR;
       fs.mkdirSync(dubDir, { recursive: true });
       const activeSessionId = mediaSessionId || `dub_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -1766,6 +1848,31 @@ const server = http.createServer(async (req, res) => {
       let meta = {};
       if (fs.existsSync(metaPath)) {
         try { meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')); } catch {}
+      }
+
+      const charCost = spokenOnlyText ? spokenOnlyText.length : 1;
+      let estDubSec = 0;
+      if (Array.isArray(meta.narrationWindow) && meta.narrationWindow.length === 2) {
+        estDubSec = Math.max(1, Math.round(Number(meta.narrationWindow[1]) - Number(meta.narrationWindow[0])));
+      } else if (Number(meta.durationSec || 0) > 0) {
+        estDubSec = Math.max(1, Math.round(Number(meta.durationSec)));
+      } else if (parsedSegs.length > 0) {
+        const lastEnd = Math.max(...parsedSegs.map(s => Number(s.end || 0)));
+        const firstStart = Math.min(...parsedSegs.map(s => Number(s.start || 0)));
+        estDubSec = Math.max(1, Math.round(lastEnd - firstStart));
+      } else {
+        estDubSec = Math.max(1, Math.round(charCost / 14));
+      }
+
+      const preCheck = await verifyAndConsumeLicenseQuota(req, payload, charCost, true, { dubSeconds: estDubSec });
+      if (!preCheck.ok) {
+        res.writeHead(preCheck.status || 402, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ success: false, code: preCheck.code, error: preCheck.error }));
+        return;
+      }
+
+      if (!cachedFreeVoices) {
+        await getVoicesFree().catch(() => {});
       }
 
       // If user edited lines without `[mm:ss]` brackets but line count matches stored Whisper segments, align them!
@@ -1822,7 +1929,10 @@ const server = http.createServer(async (req, res) => {
         meta.lastVoiceName = rData.voiceName || voice;
         fs.writeFileSync(metaPath, JSON.stringify(meta), 'utf-8');
 
-        const committed = await verifyAndConsumeLicenseQuota(req, payload, charCost, false);
+        const actualDubSec = Array.isArray(meta.narrationWindow) && meta.narrationWindow.length === 2
+          ? Math.max(1, Math.round(Number(meta.narrationWindow[1]) - Number(meta.narrationWindow[0])))
+          : Math.max(1, Math.round(Number(rData.audioSeconds || meta.durationSec || estDubSec || 1)));
+        const committed = await verifyAndConsumeLicenseQuota(req, payload, charCost, false, { dubSeconds: actualDubSec });
         return {
           quotaState: committed,
           body: {

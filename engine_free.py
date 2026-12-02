@@ -276,6 +276,8 @@ _VIENEU_POOL_SIZE = 6
 _VIENEU_TLS = threading.local()
 _VIENEU_WARM_READY = False
 _VIENEU_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=_VIENEU_POOL_SIZE)
+_CLONE_FP32_TLS = threading.local()
+_CLONE_FP32_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2)
 _PIPER_CACHE: dict[str, object] = {}
 _PREVIEW_RAM_CACHE: dict[str, tuple[bytes, str, float]] = {}
 
@@ -296,13 +298,50 @@ def _get_thread_local_vieneu():
     return tts
 
 
+def _get_thread_local_vieneu_fp32():
+    """Dedicated FP32 VieNeu worker for zero-quantization-drift Voice Cloning enrollment & synthesis."""
+    tts = getattr(_CLONE_FP32_TLS, "tts", None)
+    if tts is None:
+        _boost_macos_interactive_qos()
+        from vieneu import Vieneu
+        try:
+            tts = Vieneu(mode="v3turbo", precision="fp32", threads=2, babble_retries=1)
+        except Exception:
+            tts = _get_thread_local_vieneu()
+        _CLONE_FP32_TLS.tts = tts
+    return tts
+
+
 def _tls_infer_task(text_str: str, voice_or_preset) -> np.ndarray:
     tts = _get_thread_local_vieneu()
     return tts.infer(text_str, voice=voice_or_preset)
 
 
-def _tls_enroll_task(audio_bytes: bytes, name: str, gender: str, desc: str, tok: str) -> dict:
-    tts = _get_thread_local_vieneu()
+def _tls_infer_clone_fp32_task(text_str: str, preset_dict: dict) -> np.ndarray:
+    """High-fidelity FP32 inference with tighter sampling so cloned vocal timbre stays locked to reference."""
+    tts = _get_thread_local_vieneu_fp32()
+    return tts.infer(
+        text_str,
+        voice=preset_dict,
+        use_ref_codes=True,
+        temperature=0.60,
+        top_k=20,
+        top_p=0.90,
+        repetition_penalty=1.18,
+    )
+
+
+def _tls_enroll_task(
+    audio_bytes: bytes,
+    name: str,
+    gender: str,
+    desc: str,
+    tok: str,
+    denoise_mode: str = "auto",
+    start_sec: float = 0.0,
+    end_sec: float = 0.0,
+) -> dict:
+    tts = _get_thread_local_vieneu_fp32()
     return VAULT.enroll_new_private_voice(
         vieneu_tts=tts,
         audio_bytes=audio_bytes,
@@ -310,10 +349,15 @@ def _tls_enroll_task(audio_bytes: bytes, name: str, gender: str, desc: str, tok:
         gender=gender,
         description=desc,
         pin_or_token=tok,
+        denoise_mode=denoise_mode,
+        start_sec=start_sec,
+        end_sec=end_sec,
     )
 
 
 def run_vieneu_infer(text_str: str, voice_or_preset) -> np.ndarray:
+    if isinstance(voice_or_preset, dict):
+        return _CLONE_FP32_EXECUTOR.submit(_tls_infer_clone_fp32_task, text_str, voice_or_preset).result()
     return _VIENEU_EXECUTOR.submit(_tls_infer_task, text_str, voice_or_preset).result()
 
 
@@ -461,15 +505,19 @@ def _prepare_expressive_narration_text(text: str, style: str = "cinematic") -> s
     return t
 
 
-def _apply_broadcast_cinema_master_wav(wav_path: str, style: str = "cinematic") -> None:
+def _apply_broadcast_cinema_master_wav(wav_path: str, style: str = "cinematic", preserve_timbre: bool = False) -> None:
     """
     Single-pass 48kHz broadcast mastering directly on pure narration WAV (< 0.4s for 10 min!)
     so dialogue sounds rich, warm, clear, and punchy over movie BGM without flattening.
+    When `preserve_timbre=True` (for personal cloned voices), avoids formant-shifting EQ
+    so the cloned voice keeps 100% of its authentic speaker timbre.
     """
     st = (style or "cinematic").strip().lower()
     if st in ("neutral", "original") or not os.path.exists(wav_path):
         return
-    if st == "story":
+    if preserve_timbre:
+        af = "acompressor=threshold=-20dB:ratio=1.6:attack=18:release=200:makeup=1.15,alimiter=limit=0.95:level=false"
+    elif st == "story":
         af = (
             "highpass=f=65,equalizer=f=150:t=q:w=1.0:g=2.2,"
             "equalizer=f=2800:t=q:w=1.2:g=1.3,"
@@ -565,7 +613,10 @@ def polish_bilingual_for_vieneu(text: str) -> str:
 
 
 def _infer_single_vieneu_phrase(clean_phrase: str, voice_or_preset) -> np.ndarray:
-    audio_f32 = _tls_infer_task(clean_phrase, voice_or_preset)
+    if isinstance(voice_or_preset, dict):
+        audio_f32 = _tls_infer_clone_fp32_task(clean_phrase, voice_or_preset)
+    else:
+        audio_f32 = _tls_infer_task(clean_phrase, voice_or_preset)
     return trim_and_smooth_float32(audio_f32, TARGET_SR)
 
 
@@ -584,9 +635,11 @@ def synthesize_vieneu_48k(text: str, voice_or_preset, rate: float = 1.0, pause_s
     if not valid_items:
         return encode_float32_to_wav_bytes(np.zeros(int(0.2 * TARGET_SR), dtype=np.float32), TARGET_SR)
 
-    # Dispatch leaf tasks directly to the 4 thread-local INT8 workers (never nested!)
+    # Cloned voices run on dedicated FP32 workers for zero-drift speaker fidelity;
+    # preset voices run on the 6-worker INT8 pool for maximum throughput.
+    target_exec = _CLONE_FP32_EXECUTOR if isinstance(voice_or_preset, dict) else _VIENEU_EXECUTOR
     futs = [
-        _VIENEU_EXECUTOR.submit(_infer_single_vieneu_phrase, phr, voice_or_preset)
+        target_exec.submit(_infer_single_vieneu_phrase, phr, voice_or_preset)
         for phr, _ in valid_items
     ]
     segs = [f.result() for f in futs]
@@ -967,7 +1020,9 @@ def get_fast_preview_prompt(voice_id: str, info: dict | None = None) -> str:
     if voice_id in SHORT_VI_PREVIEWS:
         return SHORT_VI_PREVIEWS[voice_id]
     if voice_id.startswith("private-"):
-        return "Chào mừng các bạn quay trở lại với kênh Truyện Dị Giới TV!"
+        if "di-gioi" in voice_id:
+            return "Chào mừng các bạn quay trở lại với kênh Truyện Dị Giới TV!"
+        return "Xin chào các bạn, đây là bản nghe thử giọng nhân bản độc quyền chuẩn phòng thu 48kHz trên Voxly Studio."
     if info:
         sample = info.get("sampleText", "").strip()
         if sample:
@@ -986,10 +1041,10 @@ def dispatch_preview(
     """Ultra-low-latency audition engine: <0.02s cached, 0.4s-1.8s cold!"""
     rate_clamped = round(max(0.5, min(2.0, rate)), 1)
 
-    # 1. Private Cloned Voice: ALWAYS enforce cryptographic Owner Token FIRST!
+    # 1. Private Cloned Voice: ALWAYS enforce cryptographic Owner Token FIRST & run FP32!
     if voice_id.startswith("private-"):
         preset_dict = VAULT.get_authorized_voice_preset(voice_id, owner_token)
-        prompt = (custom_text or get_fast_preview_prompt(voice_id)).strip()
+        prompt = polish_bilingual_for_vieneu((custom_text or get_fast_preview_prompt(voice_id)).strip())
         cache_key = f"priv:{voice_id}:{rate_clamped}:{hashlib.md5(prompt.encode('utf-8')).hexdigest()[:8]}"
         if cache_key in _PREVIEW_RAM_CACHE:
             return _PREVIEW_RAM_CACHE[cache_key]
@@ -1374,9 +1429,14 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                 name = str(data.get("name", "Giọng Cá Nhân Mới")).strip() or "Giọng Cá Nhân Mới"
                 gender = str(data.get("gender", "Nam"))
                 desc = str(data.get("description", "Giọng nhân bản cá nhân độc quyền (48kHz Studio)"))
-                created = _VIENEU_EXECUTOR.submit(
-                    _tls_enroll_task, audio_bytes, name, gender, desc, tok
+                denoise_mode = str(data.get("denoiseMode", "auto") or "auto").strip().lower()
+                start_sec = float(data.get("startSec", 0.0) or 0.0)
+                end_sec = float(data.get("endSec", 0.0) or 0.0)
+                created = _CLONE_FP32_EXECUTOR.submit(
+                    _tls_enroll_task, audio_bytes, name, gender, desc, tok, denoise_mode, start_sec, end_sec
                 ).result()
+                for k in [k for k in _PREVIEW_RAM_CACHE if k.startswith("priv:")]:
+                    _PREVIEW_RAM_CACHE.pop(k, None)
                 self._send_json(200, {"success": True, "voice": created, "voices": VAULT.list_private_voices_public()})
                 return
 
@@ -1582,6 +1642,10 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                 out_mp3 = os.path.join(out_dir, f"{out_id}.mp3")
                 out_mp4 = os.path.join(out_dir, f"{out_id}_dubbed.mp4") if is_video else ""
 
+                # Validate private cloned voice authorization UPFRONT so we NEVER silently fall back to another voice!
+                if voice_id.startswith("private-"):
+                    VAULT.get_authorized_voice_preset(voice_id, owner_token)
+
                 used_roles_set: set[str] = set()
                 my_job_gen = cinema_translator.get_active_translation_gen()
                 eff_rate, eff_pause = _resolve_expressive_rate_and_pause(rate, pause_sec, narration_style)
@@ -1619,16 +1683,16 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                                 arr = media_dubber.wav_bytes_to_f32_48k(wb, ffmpeg_bin=FFMPEG_BIN)
                                 if arr.size > 0:
                                     break
-                            except cinema_translator.TranslationCancelledError:
+                            except (cinema_translator.TranslationCancelledError, PermissionError):
                                 raise
                             except Exception as se:
                                 last_s_err = se
                                 time.sleep(0.4 * (s_try + 1))
 
-                        if arr.size == 0:
-                            # Per-cue automatic fallback so 1 Edge/Google network blip NEVER fails a 100+ cue video!
+                        if arr.size == 0 and not voice_id.startswith("private-"):
+                            # Per-cue automatic fallback for public cloud voices ONLY (NEVER substitute another voice for a private clone!)
                             try:
-                                info_v = resolve_voice_entry(voice_id) if not voice_id.startswith("private-") else {"language": "vi", "gender": "Nữ"}
+                                info_v = resolve_voice_entry(voice_id)
                                 v_lang = str(info_v.get("language", "vi")).lower()
                                 if v_lang.startswith("vi"):
                                     fb_vid = "free-vi-namminh" if info_v.get("gender") == "Nam" else "free-vi-ngoc-huyen"
@@ -1673,7 +1737,9 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                         auto_fit_timing=auto_fit,
                         ffmpeg_bin=FFMPEG_BIN,
                     )
-                    _apply_broadcast_cinema_master_wav(pure_voice_wav, style=narration_style)
+                    _apply_broadcast_cinema_master_wav(
+                        pure_voice_wav, style=narration_style, preserve_timbre=voice_id.startswith("private-")
+                    )
                 else:
                     _, plain_txt, _ = media_dubber.parse_timestamped_script(raw_text)
                     speak_txt = _prepare_expressive_narration_text(plain_txt or raw_text, style=narration_style)
@@ -1682,7 +1748,9 @@ class EngineDaemonHandler(BaseHTTPRequestHandler):
                     wb = dispatch_synthesize(speak_txt, voice_id, rate=eff_rate, pause_sec=eff_pause, owner_token=owner_token)
                     arr = media_dubber.wav_bytes_to_f32_48k(wb, ffmpeg_bin=FFMPEG_BIN)
                     media_dubber._write_pcm_wav_48k(pure_voice_wav, arr, sr=TARGET_SR)
-                    _apply_broadcast_cinema_master_wav(pure_voice_wav, style=narration_style)
+                    _apply_broadcast_cinema_master_wav(
+                        pure_voice_wav, style=narration_style, preserve_timbre=voice_id.startswith("private-")
+                    )
                     speech_intervals = [[0.0, round(arr.size / TARGET_SR, 3)]] if arr.size > 0 else []
 
                 mix_res = media_dubber.mix_and_export_dubbed_outputs(

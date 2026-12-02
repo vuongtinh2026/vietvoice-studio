@@ -35,9 +35,17 @@
   const origFetch = window.fetch.bind(window);
   window.fetch = async function (input, init = {}) {
     const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-    const isSynthApi = urlStr.includes('/api/free-tts/synthesize') || urlStr.includes('/api/cheap-tts/synthesize') || urlStr.includes('/api/dubbing/render');
+    const isLicensedApi = (
+      urlStr.includes('/api/free-tts/synthesize') ||
+      urlStr.includes('/api/cheap-tts/synthesize') ||
+      urlStr.includes('/api/dubbing/render') ||
+      urlStr.includes('/api/dubbing/transcribe-translate') ||
+      urlStr.includes('/api/dubbing/youtube') ||
+      urlStr.includes('/api/dubbing/job/') ||
+      urlStr.includes('/api/private-voices/enroll')
+    );
 
-    if (isSynthApi) {
+    if (isLicensedApi) {
       const headers = new Headers(init.headers || {});
       const savedKey = getSavedKey();
       if (savedKey && !headers.has('X-License-Key')) {
@@ -52,16 +60,24 @@
 
     const res = await origFetch(input, init);
 
-    if (isSynthApi && res.ok) {
+    if (isLicensedApi && res.ok) {
       const usedHdr = res.headers.get('X-License-Used');
       const maxHdr = res.headers.get('X-License-Max');
       const remHdr = res.headers.get('X-License-Remaining');
+      const planIdHdr = res.headers.get('X-License-Plan-Id');
+      const dubUsedHdr = res.headers.get('X-License-Dub-Used');
+      const dubMaxHdr = res.headers.get('X-License-Dub-Max');
+      const allowCloneHdr = res.headers.get('X-License-Allow-Clone');
       if (usedHdr !== null && window.VoiceVietQuota && typeof window.VoiceVietQuota.syncFromServer === 'function') {
         const isUnl = remHdr === 'UNLIMITED';
+        const fallbackPlan = isUnl ? 'unlimited' : (Number(maxHdr) >= 50000000 ? 'vip' : (Number(maxHdr) >= 10000000 ? 'standard' : (Number(maxHdr) >= 1000000 ? 'basic' : 'free')));
         window.VoiceVietQuota.syncFromServer({
-          planId: isUnl ? 'unlimited' : (Number(maxHdr) >= 100000000 ? 'vip' : (Number(maxHdr) >= 10000000 ? 'standard' : (Number(maxHdr) >= 1000000 ? 'basic' : 'free'))),
+          planId: planIdHdr || fallbackPlan,
           usedChars: Number(usedHdr) || 0,
           maxChars: Number(maxHdr) || 100000,
+          usedDubSeconds: dubUsedHdr !== null ? Number(dubUsedHdr) : null,
+          maxDubSeconds: dubMaxHdr === 'UNLIMITED' ? Infinity : (dubMaxHdr !== null ? Number(dubMaxHdr) : null),
+          allowVoiceClone: allowCloneHdr !== null ? allowCloneHdr === '1' : null,
           unlimited: isUnl
         });
       }
@@ -127,9 +143,17 @@
             : `${data.planName || 'Starter Plan'} (${data.daysLeft || 30} days)`;
         }
         if (remText) {
-          remText.textContent = data.unlimited
-            ? (isVi ? '♾️ Không giới hạn' : '♾️ Unlimited')
-            : `${Number(data.remainingChars || 0).toLocaleString(isVi ? 'vi-VN' : 'en-US')} / ${Number(data.maxChars || 0).toLocaleString(isVi ? 'vi-VN' : 'en-US')} ${isVi ? 'ký tự' : 'chars'}`;
+          if (data.unlimited) {
+            remText.textContent = isVi ? '♾️ Không giới hạn ký tự & phút dịch' : '♾️ Unlimited chars & dubbing';
+          } else {
+            const dubLeft = data.remainingDubMinutes !== undefined && data.remainingDubMinutes !== null
+              ? data.remainingDubMinutes
+              : Math.round((Number(data.maxDubMinutes || 5) * 60 - Number(data.usedDubSeconds || 0)) / 6) / 10;
+            const dubMax = data.maxDubMinutes || 5;
+            remText.textContent = isVi
+              ? `${Number(data.remainingChars || 0).toLocaleString('vi-VN')} / ${Number(data.maxChars || 0).toLocaleString('vi-VN')} ký tự • Dịch: ${dubLeft}/${dubMax}p`
+              : `${Number(data.remainingChars || 0).toLocaleString('en-US')} / ${Number(data.maxChars || 0).toLocaleString('en-US')} chars • Dub: ${dubLeft}/${dubMax}m`;
+          }
         }
         if (hdrLabel) {
           hdrLabel.textContent = data.mode === 'licensed' && data.key
@@ -141,8 +165,16 @@
             planId: data.planId || 'free',
             usedChars: data.usedChars || 0,
             maxChars: data.maxChars || 100000,
+            usedDubSeconds: data.usedDubSeconds || 0,
+            maxDubSeconds: data.unlimited ? Infinity : (data.maxDubSeconds || ((data.maxDubMinutes || 5) * 60)),
+            allowVoiceClone: Boolean(data.allowVoiceClone),
             unlimited: Boolean(data.unlimited)
           });
+        }
+        const cloneLockBanner = document.getElementById('clonePlanLockBanner');
+        if (cloneLockBanner) {
+          const showLock = !data.allowVoiceClone && (Boolean(data.isCustomerClient) || simSecondPcActive);
+          cloneLockBanner.classList.toggle('hidden', !showLock);
         }
       } else {
         if (planBadge) planBadge.innerHTML = `<span class="text-rose-400">${escHtml(data.code || 'CHƯA KÍCH HOẠT')}</span>`;
@@ -429,7 +461,7 @@
         }
 
         if (act === 'sim_sepay') {
-          const amt = Number(btn.getAttribute('data-amt') || 25000);
+          const amt = Number(btn.getAttribute('data-amt') || 35000);
           const r = await origFetch('/api/payment/sepay-webhook', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -477,6 +509,8 @@
       const daysLeft = lic.expiresAt ? Math.max(0, Math.ceil((lic.expiresAt - Date.now()) / 86400000)) : 30;
       const usedFmt = Number(lic.usedChars || 0).toLocaleString('vi-VN');
       const maxFmt = lic.unlimited ? '♾️ Không giới hạn' : Number(lic.maxChars || 0).toLocaleString('vi-VN');
+      const dubUsedMin = (Number(lic.usedDubSeconds || 0) / 60).toFixed(1).replace(/\.0$/, '');
+      const dubMaxFmt = lic.unlimited ? '♾️' : `${lic.maxDubMinutes || (lic.planId === 'vip' ? 500 : (lic.planId === 'standard' ? 100 : (lic.planId === 'basic' ? 25 : 5)))}p`;
       const pct = lic.unlimited ? 10 : Math.min(100, Math.round(((lic.usedChars || 0) / Math.max(1, lic.maxChars || 1)) * 100));
       const isActiveHere = currentSavedKey === lic.key;
 
@@ -507,6 +541,7 @@
           </td>
           <td class="py-3 px-3 min-w-[165px]">
             <div class="font-mono text-[11px] text-slate-100"><b>${usedFmt}</b> / ${maxFmt}</div>
+            <div class="text-[10px] text-cyan-300 font-mono mt-0.5">Dịch: ${dubUsedMin}p / ${dubMaxFmt} • Clone: ${lic.allowVoiceClone === false ? 'Không' : 'Có'}</div>
             <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1">
               <div class="h-full bg-gradient-to-r from-cyan-400 to-purple-500" style="width:${pct}%"></div>
             </div>
@@ -684,7 +719,9 @@
           if (box) box.classList.remove('hidden');
           if (keyDisp) keyDisp.textContent = res.license.key;
           if (subDisp) {
-            const quotaTxt = res.license.unlimited ? 'Không giới hạn ký tự' : `${Number(res.license.maxChars).toLocaleString('vi-VN')} ký tự`;
+            const quotaTxt = res.license.unlimited
+              ? 'Không giới hạn ký tự & phút dịch'
+              : `${Number(res.license.maxChars).toLocaleString('vi-VN')} ký tự • Dịch ${res.license.maxDubMinutes || 5}p${res.license.allowVoiceClone === false ? ' • Không clone' : ' • Có clone'}`;
             subDisp.textContent = `${res.license.customerName} • ${res.license.planName} (${quotaTxt}) • ${durationDays} ngày • Khóa cứng 1 máy HWID`;
           }
           if (typeof window.showToast === 'function') {
@@ -702,10 +739,10 @@
       btnCopyMsg.addEventListener('click', async () => {
         if (!lastCreatedLicense) return;
         const quotaTxt = lastCreatedLicense.unlimited
-          ? 'Không giới hạn ký tự'
-          : `${Number(lastCreatedLicense.maxChars).toLocaleString('vi-VN')} ký tự`;
+          ? 'Không giới hạn ký tự & dịch audio/video'
+          : `${Number(lastCreatedLicense.maxChars).toLocaleString('vi-VN')} ký tự • Dịch audio tối đa ${lastCreatedLicense.maxDubMinutes || 5} phút/tháng${lastCreatedLicense.allowVoiceClone === false ? ' • Không nhân bản giọng' : ' • Mở khóa nhân bản giọng'}`;
         const msg = [
-          `🎙️ THÔNG TIN BẢN QUYỀN VOICEVIET STUDIO PRO`,
+          `🎙️ THÔNG TIN BẢN QUYỀN VOXLY STUDIO PRO`,
           `• Khách hàng: ${lastCreatedLicense.customerName}`,
           `• Gói đăng ký: ${lastCreatedLicense.planName} (${quotaTxt})`,
           `• Mã Kích Hoạt (License Key): ${lastCreatedLicense.key}`,
@@ -815,7 +852,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          amountVnd: Number(amount) || 25000,
+          amountVnd: Number(amount) || 35000,
           customerName: custNameEl ? custNameEl.value.trim() : '',
           customerContact: custContactEl ? custContactEl.value.trim() : ''
         })

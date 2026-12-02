@@ -15,25 +15,32 @@
     free: {
       id: 'free',
       maxChars: 100000,
+      maxDubMinutes: 5,
+      allowVoiceClone: false,
       unlimited: false,
       vndPrice: '0',
       usdPrice: '$0',
+      amountVnd: 0,
       nameVi: 'Gói Khởi Đầu',
       nameEn: 'Starter Plan'
     },
     basic: {
       id: 'basic',
       maxChars: 1000000,
+      maxDubMinutes: 25,
+      allowVoiceClone: true,
       unlimited: false,
-      vndPrice: '25.000',
-      usdPrice: '$1.99',
-      amountVnd: 25000,
+      vndPrice: '35.000',
+      usdPrice: '$2.49',
+      amountVnd: 35000,
       nameVi: 'Gói Thường',
       nameEn: 'Basic Creator'
     },
     standard: {
       id: 'standard',
       maxChars: 10000000,
+      maxDubMinutes: 100,
+      allowVoiceClone: true,
       unlimited: false,
       vndPrice: '75.000',
       usdPrice: '$4.99',
@@ -43,7 +50,9 @@
     },
     vip: {
       id: 'vip',
-      maxChars: 100000000,
+      maxChars: 50000000,
+      maxDubMinutes: 500,
+      allowVoiceClone: true,
       unlimited: false,
       vndPrice: '150.000',
       usdPrice: '$9.99',
@@ -54,10 +63,12 @@
     unlimited: {
       id: 'unlimited',
       maxChars: Infinity,
+      maxDubMinutes: Infinity,
+      allowVoiceClone: true,
       unlimited: true,
-      vndPrice: '299.000',
+      vndPrice: '300.000',
       usdPrice: '$19.99',
-      amountVnd: 299000,
+      amountVnd: 300000,
       nameVi: 'Gói Không Giới Hạn',
       nameEn: 'Unlimited Enterprise'
     }
@@ -525,6 +536,10 @@
   function getQuotaSnapshot() {
     const plan = PLANS[quotaState.planId] || PLANS.free;
     const used = Math.max(0, quotaState.usedChars || 0);
+    const usedDubSeconds = Math.max(0, Number(quotaState.usedDubSeconds || 0));
+    const allowVoiceClone = typeof quotaState.allowVoiceClone === 'boolean'
+      ? quotaState.allowVoiceClone
+      : Boolean(plan.allowVoiceClone);
     if (plan.unlimited) {
       return {
         plan,
@@ -532,9 +547,17 @@
         max: Infinity,
         remaining: Infinity,
         percentRemaining: 100,
+        usedDubSeconds,
+        maxDubSeconds: Infinity,
+        remainingDubSeconds: Infinity,
+        maxDubMinutes: Infinity,
+        remainingDubMinutes: Infinity,
+        allowVoiceClone: true,
         unlimited: true
       };
     }
+    const maxDubSec = Number(quotaState.maxDubSeconds || (plan.maxDubMinutes * 60));
+    const remDubSec = Math.max(0, maxDubSec - usedDubSeconds);
     const remaining = Math.max(0, plan.maxChars - used);
     const percentRemaining = plan.maxChars > 0 ? Math.max(0, Math.min(100, (remaining / plan.maxChars) * 100)) : 0;
     return {
@@ -543,6 +566,12 @@
       max: plan.maxChars,
       remaining,
       percentRemaining,
+      usedDubSeconds,
+      maxDubSeconds: maxDubSec,
+      remainingDubSeconds: remDubSec,
+      maxDubMinutes: Math.round(maxDubSec / 60),
+      remainingDubMinutes: Number((remDubSec / 60).toFixed(1)),
+      allowVoiceClone,
       unlimited: false
     };
   }
@@ -597,6 +626,21 @@
       usedSubEl.innerHTML = currentLang === 'vi'
         ? `Đã dùng: <b class="text-purple-300 font-mono">${formatNumberLocale(snap.used)}</b> ký tự`
         : `Used: <b class="text-purple-300 font-mono">${formatNumberLocale(snap.used)}</b> chars`;
+    }
+
+    const dubSubEl = document.getElementById('sidebarQuotaDubSub');
+    if (dubSubEl) {
+      if (snap.unlimited) {
+        dubSubEl.innerHTML = currentLang === 'vi'
+          ? `Dịch Audio/Video: <b class="text-amber-300">♾️ Không giới hạn</b>`
+          : `Audio/Video Dub: <b class="text-amber-300">♾️ Unlimited</b>`;
+      } else {
+        const remMinStr = (snap.remainingDubMinutes ?? 0).toFixed(1).replace(/\.0$/, '');
+        const maxMinStr = snap.maxDubMinutes ?? 5;
+        dubSubEl.innerHTML = currentLang === 'vi'
+          ? `Dịch Audio: <b class="text-cyan-300 font-mono">${remMinStr}</b> / ${maxMinStr} phút • Clone: ${snap.allowVoiceClone ? '<b class="text-emerald-300">Có</b>' : '<b class="text-rose-300">Không</b>'}`
+          : `Dubbing: <b class="text-cyan-300 font-mono">${remMinStr}</b> / ${maxMinStr} min • Clone: ${snap.allowVoiceClone ? '<b class="text-emerald-300">Yes</b>' : '<b class="text-rose-300">No</b>'}`;
+      }
     }
 
     // Update top header active plan badge (never display "FREE"!)
@@ -1090,8 +1134,11 @@
     // Auto-select International tab when non-VN language opens checkout
     document.querySelectorAll('.btn-buy-plan').forEach(btn => {
       btn.addEventListener('click', () => {
-        const amount = parseInt(btn.getAttribute('data-amount') || '25000', 10);
-        const planKey = amount >= 299000 ? 'unlimited' : (amount >= 150000 ? 'vip' : (amount >= 75000 ? 'standard' : 'basic'));
+        const explicitId = (btn.getAttribute('data-plan-id') || '').trim();
+        const amount = parseInt(btn.getAttribute('data-amount') || '35000', 10);
+        const planKey = (explicitId && PLANS[explicitId])
+          ? explicitId
+          : (amount >= 299000 ? 'unlimited' : (amount >= 150000 ? 'vip' : (amount >= 75000 ? 'standard' : 'basic')));
         window.__pendingCheckoutPlanKey = planKey;
         const planObj = PLANS[planKey];
         const intlPriceEl = document.getElementById('globalPayAmountUsd');
@@ -1149,12 +1196,33 @@
     applyLanguage(currentLang);
   });
 
-  function syncFromServer({ planId = 'free', usedChars = 0, maxChars = 100000, unlimited = false }) {
+  function syncFromServer({
+    planId = 'free',
+    usedChars = 0,
+    maxChars = 100000,
+    usedDubSeconds = null,
+    maxDubSeconds = null,
+    allowVoiceClone = null,
+    unlimited = false
+  }) {
     const resolvedPlan = unlimited ? 'unlimited' : (PLANS[planId] ? planId : 'free');
     quotaState.planId = resolvedPlan;
     quotaState.usedChars = Math.max(0, Number(usedChars) || 0);
     if (!unlimited && Number(maxChars) > 0 && PLANS[resolvedPlan]) {
       PLANS[resolvedPlan].maxChars = Number(maxChars);
+    }
+    if (usedDubSeconds !== null && usedDubSeconds !== undefined) {
+      quotaState.usedDubSeconds = Math.max(0, Number(usedDubSeconds) || 0);
+    }
+    if (maxDubSeconds !== null && maxDubSeconds !== undefined && !unlimited) {
+      quotaState.maxDubSeconds = Math.max(0, Number(maxDubSeconds) || (PLANS[resolvedPlan].maxDubMinutes * 60));
+    } else if (PLANS[resolvedPlan]) {
+      quotaState.maxDubSeconds = unlimited ? Infinity : (PLANS[resolvedPlan].maxDubMinutes * 60);
+    }
+    if (typeof allowVoiceClone === 'boolean') {
+      quotaState.allowVoiceClone = allowVoiceClone;
+    } else if (PLANS[resolvedPlan]) {
+      quotaState.allowVoiceClone = Boolean(PLANS[resolvedPlan].allowVoiceClone);
     }
     saveQuotaState();
     renderQuotaUI(0);

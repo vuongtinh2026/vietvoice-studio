@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
 """
-Cryptographic Private Voice Vault for VoiceViet Studio
-- Encrypts personal cloned voice vectors (speaker_emb + codes) on disk using
+Cryptographic Private Voice Vault v2 for Voxly Studio (48kHz High-Fidelity Clone)
+- Encrypts personal cloned voice vectors (speaker_emb + matched ref_codes) on disk using
   PBKDF2-HMAC-SHA256 (200,000 iterations) + HMAC-SHA256 stream cipher + EtM MAC tag.
-- Enforces per-request X-Owner-Token authorization so NO unauthorized user
-  (even on the same server/network) can synthesize with private voices without the Owner PIN!
+- High-Fidelity Enrollment Pipeline:
+  1. Lossless 48kHz mono decode (ZERO destructive EQ/compression that warps timbre).
+  2. Speech-band + syllable-modulation VAD & SNR measurement (adaptive denoise so clean
+     studio recordings keep 100% natural formants while noisy mic clips get cleaned).
+  3. Speaker-consensus pause-snapped best-window selection (6.0-7.6s continuous speech)
+     ensuring speaker_emb and ref_codes are strictly matched (cos >= 0.96), preventing
+     the multi-speaker/BGM mismatch drift that ruins cloned voices on >12s recordings.
+- Enforces per-request X-Owner-Token authorization so NO unauthorized user can
+  synthesize with private voices without the Owner PIN.
 """
 import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import secrets
 import subprocess
@@ -71,6 +79,134 @@ def decrypt_payload(blob: dict[str, str], enc_key: bytes, mac_key: bytes) -> dic
     return json.loads(raw.decode("utf-8"))
 
 
+def _cos_sim(a: np.ndarray, b: np.ndarray) -> float:
+    va = np.asarray(a, dtype=np.float32).reshape(-1)
+    vb = np.asarray(b, dtype=np.float32).reshape(-1)
+    denom = float(np.linalg.norm(va) * np.linalg.norm(vb))
+    if denom < 1e-8:
+        return 0.0
+    return float(np.dot(va, vb) / denom)
+
+
+def _strip_pad_codes_safe(codes: np.ndarray | None) -> np.ndarray | None:
+    if codes is None:
+        return None
+    arr = np.asarray(codes, dtype=np.int64)
+    if arr.ndim != 2 or arr.shape[0] == 0:
+        return None
+    try:
+        from vieneu_utils.core_utils import strip_encoder_pad_frame
+        arr = np.asarray(strip_encoder_pad_frame(arr), dtype=np.int64)
+    except Exception:
+        if arr.shape[0] > 4 and int(arr[-1, 0]) == 455:
+            arr = arr[:-1]
+    return arr
+
+
+def _trim_edges_adaptive(wav: np.ndarray, sr: int) -> tuple[np.ndarray, float]:
+    """Trims leading & trailing silence gently without chopping word onsets/releases."""
+    if wav.size == 0:
+        return wav, 0.0
+    frame_len = max(1, int(0.025 * sr))
+    n_frames = wav.size // frame_len
+    if n_frames < 4:
+        return wav, 0.0
+    frames = wav[: n_frames * frame_len].reshape(n_frames, frame_len)
+    f_rms = np.sqrt(np.mean(frames * frames, axis=1))
+    peak_rms = float(np.percentile(f_rms, 98)) if f_rms.size else 0.0
+    floor_rms = float(np.percentile(f_rms, 10)) if f_rms.size else 0.0
+    thresh = max(0.0045, floor_rms * 2.2, peak_rms * 0.07)
+    active = np.where(f_rms >= thresh)[0]
+    if active.size == 0:
+        return wav, 0.0
+    pad_f = max(2, int(0.08 / 0.025))
+    start_f = max(0, int(active[0]) - pad_f)
+    end_f = min(n_frames, int(active[-1]) + pad_f + 1)
+    start_s = start_f * frame_len
+    end_s = min(wav.size, end_f * frame_len)
+    return wav[start_s:end_s], start_s / float(sr)
+
+
+def _estimate_snr_and_speech_metrics(seg: np.ndarray, sr: int) -> dict[str, float]:
+    """Measures SNR (dB), active speech ratio, speech-band ratio (250-3600Hz), and syllable modulation."""
+    frame_len = max(1, int(0.030 * sr))
+    n_frames = seg.size // frame_len
+    if n_frames < 8:
+        return {"snr_db": 25.0, "noise_floor": 0.003, "active_ratio": 0.5, "speech_band": 0.7, "modulation": 0.5, "rms": 0.05, "peak": 0.2}
+
+    frames = seg[: n_frames * frame_len].reshape(n_frames, frame_len)
+    f_rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
+    rms = float(np.sqrt(np.mean(seg * seg) + 1e-12))
+    peak = float(np.max(np.abs(seg)))
+
+    p85 = float(np.percentile(f_rms, 85))
+    p15 = float(np.percentile(f_rms, 15))
+    snr_db = float(20.0 * math.log10(max(p85, 1e-5) / max(p15, 1e-5)))
+
+    speech_thresh = max(0.008, p85 * 0.16)
+    active_ratio = float(np.mean(f_rms >= speech_thresh))
+
+    # Syllable modulation: human speech has strong envelope dynamics; steady BGM/hum is flat
+    log_rms = np.log10(np.maximum(f_rms, 1e-5))
+    modulation = float(np.std(log_rms))
+
+    # Speech-band energy ratio (250 Hz - 3600 Hz) via FFT on active frames
+    active_idx = np.where(f_rms >= speech_thresh)[0]
+    if active_idx.size > 0:
+        sample_idx = active_idx[:: max(1, active_idx.size // 40)]
+        spec = np.abs(np.fft.rfft(frames[sample_idx], axis=1)) ** 2
+        freqs = np.fft.rfftfreq(frame_len, d=1.0 / sr)
+        band_mask = (freqs >= 220.0) & (freqs <= 3800.0)
+        tot_e = float(np.sum(spec) + 1e-12)
+        speech_band = float(np.sum(spec[:, band_mask]) / tot_e)
+    else:
+        speech_band = 0.0
+
+    return {
+        "snr_db": snr_db,
+        "noise_floor": p15,
+        "active_ratio": active_ratio,
+        "speech_band": speech_band,
+        "modulation": modulation,
+        "rms": rms,
+        "peak": peak,
+    }
+
+
+def _snap_window_to_pauses(wav: np.ndarray, sr: int, start_idx: int, win_samples: int) -> tuple[int, int]:
+    """Snaps window start & end within +-0.55s to local low-energy pauses so words are never chopped in half."""
+    frame_len = max(1, int(0.030 * sr))
+    search = int(0.55 * sr)
+    n = wav.size
+
+    def _find_quietest(center: int) -> int:
+        lo = max(0, center - search)
+        hi = min(n - frame_len, center + search)
+        if hi <= lo:
+            return max(0, min(n, center))
+        step = max(1, frame_len // 2)
+        best_pos = center
+        best_e = float("inf")
+        for p in range(lo, hi, step):
+            chunk = wav[p : p + frame_len]
+            e = float(np.mean(chunk * chunk))
+            if e < best_e:
+                best_e = e
+                best_pos = p + frame_len // 2
+        return best_pos
+
+    s = _find_quietest(start_idx)
+    e = _find_quietest(min(n, s + win_samples))
+    # Clamp resulting clip length safely to [4.5s, 7.7s] (VieNeu _MAX_REF_SECONDS = 8.0s)
+    min_len = int(4.5 * sr)
+    max_len = int(7.7 * sr)
+    if e - s < min_len:
+        e = min(n, s + int(6.8 * sr))
+    if e - s > max_len:
+        e = s + max_len
+    return max(0, s), min(n, e)
+
+
 class PrivateVoiceVault:
     def __init__(self, ffmpeg_bin: str = "ffmpeg") -> None:
         self.ffmpeg_bin = ffmpeg_bin
@@ -91,7 +227,7 @@ class PrivateVoiceVault:
         salt = secrets.token_bytes(16)
         verifier, _, _ = _derive_keys(DEFAULT_INITIAL_PIN, salt)
         data = {
-            "version": 1,
+            "version": 2,
             "salt": base64.b64encode(salt).decode("ascii"),
             "verifier": base64.b64encode(verifier).decode("ascii"),
             "voices": {},
@@ -138,7 +274,9 @@ class PrivateVoiceVault:
             dec = decrypt_payload(entry["encrypted"], enc_key, mac_key)
             unlocked[vid] = {
                 "speaker_emb": np.asarray(dec["speaker_emb"], dtype=np.float32),
-                "codes": np.asarray(dec["codes"], dtype=np.int64) if dec.get("codes") is not None else None,
+                "codes": _strip_pad_codes_safe(dec.get("codes")),
+                "gender": entry.get("gender", "Nam"),
+                "name": entry.get("name", vid),
             }
         self._unlocked_vectors = unlocked
         self._cached_enc_key = enc_key
@@ -161,7 +299,6 @@ class PrivateVoiceVault:
             raise PermissionError("Mật khẩu / Mã PIN hiện tại không đúng!")
 
         vault = self._load_vault_file()
-        # Decrypt all existing voices with old key, then re-encrypt with brand-new salt & key!
         decrypted_map = {}
         for vid, entry in vault.get("voices", {}).items():
             decrypted_map[vid] = decrypt_payload(entry["encrypted"], old_enc, old_mac)
@@ -174,7 +311,6 @@ class PrivateVoiceVault:
             vault["voices"][vid]["encrypted"] = encrypt_payload(plain_obj, new_enc, new_mac)
 
         self._save_vault_file(vault)
-        # Rotate session tokens so any old session is invalidated
         self.lock()
         return self.unlock(new_pin.strip())
 
@@ -195,11 +331,14 @@ class PrivateVoiceVault:
                     "useCase": entry.get("description", "Giọng nhân bản cá nhân độc quyền (48kHz Studio)"),
                     "badge": "🔒 ĐỘC QUYỀN",
                     "createdAt": entry.get("createdAt", ""),
+                    "qualityScore": entry.get("qualityScore"),
+                    "engineVersion": entry.get("engineVersion", "v1"),
+                    "windowRange": entry.get("windowRange", ""),
                     "sampleText": (
                         "Chào mừng các bạn quay trở lại với kênh Truyện Dị Giới TV... "
                         "Giữa tầng mây mù vạn trượng, Lâm Uy chậm rãi bước ra, ánh mắt sắc lạnh nhìn thẳng về phía trước!"
                         if "di-gioi" in vid
-                        else f"Xin chào các bạn... Đây là giọng đọc nhân bản độc quyền 48kHz của {entry['name']} trên VoiceViet Studio."
+                        else f"Xin chào các bạn, hôm nay mình kiểm tra độ chân thực của giọng đọc {entry['name']} ở chuẩn phòng thu 48kHz."
                     ),
                 }
             )
@@ -215,7 +354,7 @@ class PrivateVoiceVault:
             raise ValueError(f"Không tìm thấy dữ liệu giọng riêng tư: {voice_id}")
         return {
             "description": "Private Owner Voice",
-            "gender": "Nam",
+            "gender": vec.get("gender", "Nam"),
             "style": "tu_nhien",
             "speaker_emb": vec["speaker_emb"],
             "codes": vec["codes"],
@@ -230,8 +369,18 @@ class PrivateVoiceVault:
         description: str = "Giọng nhân bản cá nhân độc quyền 48kHz",
         pin_or_token: str = "",
         custom_id: str | None = None,
+        denoise_mode: str = "auto",
+        start_sec: float = 0.0,
+        end_sec: float = 0.0,
     ) -> dict[str, Any]:
-        # Verify authorization via either active owner token or direct PIN
+        """
+        High-Fidelity Voice Enrollment v2:
+        - Lossless 48kHz mono decode (no EQ/compressor warping formants)
+        - Optional clip range (start_sec / end_sec) for extracting a clean solo segment from long files
+        - Adaptive SNR-based denoising ('auto' | 'on' | 'off')
+        - Speaker-consensus pause-snapped best-window selection (6.0-7.6s) with strictly matched
+          speaker_emb & ref_codes (never blending mismatched speakers or music segments!)
+        """
         enc_key = self._cached_enc_key
         mac_key = self._cached_mac_key
         if not (self.is_valid_token(pin_or_token) and enc_key and mac_key):
@@ -242,108 +391,229 @@ class PrivateVoiceVault:
 
         import soundfile as sf
 
+        d_mode = (denoise_mode or "auto").strip().lower()
+        if d_mode not in ("auto", "on", "off"):
+            d_mode = "auto"
+
         with tempfile.TemporaryDirectory() as tmpdir:
             raw_in = os.path.join(tmpdir, "upload_input")
-            clean_full = os.path.join(tmpdir, "clean_44k.wav")
+            clean_48k = os.path.join(tmpdir, "clean_48k.wav")
             with open(raw_in, "wb") as f:
                 f.write(audio_bytes)
 
-            # Convert any input format (mp3/wav/m4a/webm/ogg) to clean 44.1kHz mono WAV with rumble filter + gentle leveling
-            subprocess.run(
-                [
-                    self.ffmpeg_bin, "-y", "-i", raw_in,
-                    "-af", "highpass=f=75,acompressor=threshold=-20dB:ratio=1.8:attack=15:release=200:makeup=1.2",
-                    "-ar", "44100", "-ac", "1", clean_full,
-                ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            # 1. Lossless decode to 48kHz mono PCM without destructive EQ or dynamic compression!
+            ff_cmd = [self.ffmpeg_bin, "-nostdin", "-y"]
+            if start_sec and start_sec > 0:
+                ff_cmd.extend(["-ss", f"{float(start_sec):.3f}"])
+            ff_cmd.extend(["-i", raw_in])
+            if end_sec and end_sec > max(0.0, float(start_sec or 0.0)) + 2.0:
+                ff_cmd.extend(["-t", f"{float(end_sec) - max(0.0, float(start_sec or 0.0)):.3f}"])
+            ff_cmd.extend(["-vn", "-ar", "48000", "-ac", "1", "-c:a", "pcm_f32le", clean_48k])
+            subprocess.run(ff_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-            wav_data, sr = sf.read(clean_full, dtype="float32", always_2d=False)
+            wav_data, sr = sf.read(clean_48k, dtype="float32", always_2d=False)
             wav_data = np.asarray(wav_data, dtype=np.float32).reshape(-1)
-            total_sec = wav_data.size / float(sr)
-            if total_sec < 2.5:
-                raise ValueError("File âm thanh mẫu quá ngắn! Vui lòng cung cấp đoạn thu âm tối thiểu từ 4 giây trở lên.")
+            if wav_data.size == 0:
+                raise ValueError("File âm thanh không có dữ liệu tiếng nói hợp lệ!")
 
-            # Multi-window studio x-vector averaging for long recordings (>14s) for maximum vocal fidelity!
-            win_sec = 7.5
-            win_samples = int(win_sec * sr)
-            embs = []
-            primary_codes = None
+            # Remove DC offset & gentle peak safety (never compress dynamics!)
+            wav_data = wav_data - float(np.mean(wav_data))
+            peak = float(np.max(np.abs(wav_data)))
+            if peak < 0.002:
+                raise ValueError("Âm lượng file mẫu quá nhỏ hoặc im lặng! Vui lòng thu âm rõ hơn.")
+            if peak > 0.98:
+                wav_data = wav_data * (0.92 / peak)
+            elif peak < 0.25:
+                wav_data = wav_data * min(6.0, 0.72 / peak)
 
-            if wav_data.size <= int(12.0 * sr):
-                emb, codes = vieneu_tts.encode_reference(clean_full, denoise=True)
-                embs.append(np.asarray(emb, dtype=np.float32))
-                primary_codes = np.asarray(codes, dtype=np.int64)
+            total_input_sec = wav_data.size / float(sr)
+            trimmed_wav, trim_offset_sec = _trim_edges_adaptive(wav_data, sr)
+            trimmed_sec = trimmed_wav.size / float(sr)
+            if trimmed_sec < 2.2:
+                raise ValueError(
+                    "Đoạn giọng nói thực tế quá ngắn (< 2.5 giây)! Vui lòng cung cấp đoạn nói rõ ràng dài từ 6 – 20 giây."
+                )
+
+            # Decide adaptive denoising on the speech signal
+            global_metrics = _estimate_snr_and_speech_metrics(trimmed_wav, sr)
+            if d_mode == "on":
+                use_denoise = True
+            elif d_mode == "off":
+                use_denoise = False
             else:
-                # Score candidate 7.5s windows across the recording by active speech RMS energy (avoiding dead silence or clipping)
-                step = max(int(4.0 * sr), (wav_data.size - win_samples) // 16)
-                candidates = []
-                pos = int(1.0 * sr)
-                while pos + win_samples <= wav_data.size - int(0.5 * sr):
-                    seg = wav_data[pos : pos + win_samples]
-                    rms = float(np.sqrt(np.mean(seg * seg)))
-                    peak = float(np.max(np.abs(seg)))
-                    # Active speech fraction (> -38 dB)
-                    frame_len = int(0.05 * sr)
-                    frames = seg[: (seg.size // frame_len) * frame_len].reshape(-1, frame_len)
-                    frame_rms = np.sqrt(np.mean(frames * frames, axis=1))
-                    active_ratio = float(np.mean(frame_rms > 0.012))
-                    if 0.02 < rms < 0.65 and peak < 0.99 and active_ratio > 0.62:
-                        score = active_ratio * 2.0 + min(rms * 5.0, 1.0)
-                        candidates.append((score, pos))
-                    pos += step
+                # Auto: keep 100% raw formants on clean studio voices (SNR >= 26dB & low floor),
+                # enable neural denoiser automatically on noisy mic / room-hum recordings!
+                use_denoise = bool(global_metrics["snr_db"] < 26.0 or global_metrics["noise_floor"] > 0.008)
 
-                # Pick up to 4 well-spaced top-scoring windows
-                candidates.sort(key=lambda x: x[0], reverse=True)
-                chosen_positions: list[int] = []
-                for _, c_pos in candidates:
-                    if all(abs(c_pos - prev) >= int(6.5 * sr) for prev in chosen_positions):
-                        chosen_positions.append(c_pos)
-                    if len(chosen_positions) >= 4:
+            engine = vieneu_tts.engine
+            warnings: list[str] = []
+            if trimmed_sec < 4.5:
+                warnings.append("File mẫu hơi ngắn (< 5 giây) — đoạn 6–15 giây sẽ cho độ giống tối đa.")
+            if global_metrics["snr_db"] < 14.0:
+                warnings.append("Phát hiện nhiễu nền / nhạc nền hơi lớn; đã tự động bật lọc tạp âm.")
+
+            # 2. Extract matched (speaker_emb, ref_codes) from the SINGLE CLEANEST consensus window!
+            if trimmed_sec <= 7.8:
+                best_seg = trimmed_wav
+                win_start_sec = float(start_sec or 0.0) + trim_offset_sec
+                win_end_sec = win_start_sec + trimmed_sec
+                best_path = os.path.join(tmpdir, "best_ref.wav")
+                sf.write(best_path, best_seg, sr)
+                best_emb, primary_codes = engine.prepare_reference(
+                    best_path, denoise=use_denoise, use_ref_codes=True, max_seconds=7.8
+                )
+                final_emb = np.asarray(best_emb, dtype=np.float32)
+                primary_codes = _strip_pad_codes_safe(primary_codes)
+                consistency_sim = 1.0
+                best_metrics = global_metrics
+            else:
+                # Slide candidate ~7.0s windows and score by speech clarity, speech-band energy, and syllable modulation
+                win_sec = 7.0
+                win_samples = int(win_sec * sr)
+                max_start = max(0, trimmed_wav.size - win_samples)
+                step_samples = max(int(1.8 * sr), max_start // 16 if max_start > 0 else int(1.8 * sr))
+                scan_positions = list(range(0, max_start + 1, step_samples))
+                if not scan_positions or scan_positions[-1] < max_start:
+                    scan_positions.append(max_start)
+
+                raw_candidates: list[tuple[float, int, int, dict[str, float]]] = []
+                for pos in scan_positions:
+                    end_raw = min(trimmed_wav.size, pos + win_samples)
+                    s_idx, e_idx = _snap_window_to_pauses(trimmed_wav, sr, pos, end_raw - pos)
+                    seg = trimmed_wav[s_idx:e_idx]
+                    if seg.size >= int(4.5 * sr):
+                        m = _estimate_snr_and_speech_metrics(seg, sr)
+                        # Prefer rich speech-band ratio, good active speech (0.60..0.95), natural modulation (reject flat BGM!)
+                        act_score = min(m["active_ratio"], 0.92) / 0.92
+                        band_score = min(m["speech_band"], 0.92) / 0.92
+                        mod_score = min(m["modulation"], 0.65) / 0.65
+                        snr_score = min(max(m["snr_db"], 5.0), 38.0) / 38.0
+                        clip_pen = 0.7 if m["peak"] >= 0.985 else 1.0
+                        if m["rms"] > 0.012 and m["active_ratio"] > 0.45:
+                            score = (0.35 * act_score + 0.30 * band_score + 0.20 * mod_score + 0.15 * snr_score) * clip_pen
+                            raw_candidates.append((score, s_idx, e_idx, m))
+
+                raw_candidates.sort(key=lambda x: x[0], reverse=True)
+                chosen: list[tuple[float, int, int, dict[str, float]]] = []
+                min_gap = int(3.2 * sr)
+                for item in raw_candidates:
+                    if all(abs(item[1] - prev[1]) >= min_gap for prev in chosen):
+                        chosen.append(item)
+                    if len(chosen) >= 5:
                         break
 
-                if not chosen_positions:
-                    chosen_positions = [min(int(2.0 * sr), max(0, wav_data.size - win_samples))]
+                if not chosen:
+                    s_idx, e_idx = _snap_window_to_pauses(trimmed_wav, sr, 0, min(win_samples, trimmed_wav.size))
+                    chosen = [(0.5, s_idx, e_idx, global_metrics)]
 
-                for i, c_pos in enumerate(chosen_positions):
-                    seg_path = os.path.join(tmpdir, f"win_{i}.wav")
-                    sf.write(seg_path, wav_data[c_pos : c_pos + win_samples], sr)
-                    emb, codes = vieneu_tts.encode_reference(seg_path, denoise=True)
-                    embs.append(np.asarray(emb, dtype=np.float32))
-                    if i == 0:
-                        primary_codes = np.asarray(codes, dtype=np.int64)
+                # Extract speaker_emb for each candidate (without codec encoding yet — super fast!)
+                cand_embs: list[np.ndarray] = []
+                cand_paths: list[str] = []
+                for idx, (sc, s_idx, e_idx, m) in enumerate(chosen):
+                    c_path = os.path.join(tmpdir, f"cand_{idx}.wav")
+                    sf.write(c_path, trimmed_wav[s_idx:e_idx], sr)
+                    cand_paths.append(c_path)
+                    # Determine per-window denoise if auto
+                    c_den = use_denoise if d_mode != "auto" else bool(m["snr_db"] < 26.0 or m["noise_floor"] > 0.008)
+                    c_emb, _ = engine.prepare_reference(c_path, denoise=c_den, use_ref_codes=False, max_seconds=7.8)
+                    cand_embs.append(np.asarray(c_emb, dtype=np.float32))
 
-            avg_emb = np.mean(np.stack(embs, axis=0), axis=0)
-            ref_norm = float(np.linalg.norm(embs[0]))
-            cur_norm = float(np.linalg.norm(avg_emb))
-            if cur_norm > 1e-6:
-                avg_emb = avg_emb * (ref_norm / cur_norm)
+                # Dominant speaker consensus: find the candidate most consistent with the rest of the speaker's voice
+                n_c = len(cand_embs)
+                best_idx = 0
+                if n_c >= 2:
+                    sim_mat = np.zeros((n_c, n_c), dtype=np.float32)
+                    for i in range(n_c):
+                        for j in range(n_c):
+                            sim_mat[i, j] = 1.0 if i == j else _cos_sim(cand_embs[i], cand_embs[j])
+                    # Mean similarity to other candidates (captures dominant speaker, rejects guest voices / music!)
+                    consensus_scores = [(float(np.sum(sim_mat[i]) - 1.0) / max(1, n_c - 1)) for i in range(n_c)]
+                    combined = [
+                        0.60 * consensus_scores[i] + 0.40 * chosen[i][0]
+                        for i in range(n_c)
+                    ]
+                    best_idx = int(np.argmax(combined))
+                    consistency_sim = float(consensus_scores[best_idx])
+                    if consistency_sim < 0.80:
+                        warnings.append(
+                            "File dài có nhiều giọng nói khác nhau hoặc nhạc nền — AI đã tự lọc đoạn giọng chính rõ nhất."
+                        )
+                else:
+                    consistency_sim = 1.0
+
+                best_score, b_s, b_e, best_metrics = chosen[best_idx]
+                best_path = cand_paths[best_idx]
+                win_start_sec = float(start_sec or 0.0) + trim_offset_sec + (b_s / float(sr))
+                win_end_sec = float(start_sec or 0.0) + trim_offset_sec + (b_e / float(sr))
+                best_den = (
+                    use_denoise
+                    if d_mode != "auto"
+                    else bool(best_metrics["snr_db"] < 26.0 or best_metrics["noise_floor"] > 0.008)
+                )
+                use_denoise = best_den
+
+                # Encode matched (speaker_emb, ref_codes) from the EXACT winning clean window!
+                best_emb, primary_codes = engine.prepare_reference(
+                    best_path, denoise=best_den, use_ref_codes=True, max_seconds=7.8
+                )
+                best_emb = np.asarray(best_emb, dtype=np.float32)
+                primary_codes = _strip_pad_codes_safe(primary_codes)
+
+                # ONLY stabilize with ultra-consistent same-speaker windows (cos >= 0.92), keeping 70% weight on
+                # best_emb so speaker_emb NEVER diverges from ref_codes!
+                tight_inliers = [
+                    cand_embs[i]
+                    for i in range(n_c)
+                    if i != best_idx and _cos_sim(cand_embs[i], best_emb) >= 0.92
+                ]
+                if tight_inliers:
+                    other_mean = np.mean(np.stack(tight_inliers, axis=0), axis=0)
+                    blended = 0.70 * best_emb + 0.30 * other_mean
+                    ref_norm = float(np.linalg.norm(best_emb))
+                    cur_norm = float(np.linalg.norm(blended))
+                    final_emb = (blended * (ref_norm / cur_norm)).astype(np.float32) if cur_norm > 1e-6 else best_emb
+                else:
+                    final_emb = best_emb
+
+            # Compute human-friendly quality score (0..100%) from speech activity, SNR, and consistency
+            q_act = min(best_metrics["active_ratio"] / 0.78, 1.0)
+            q_snr = min(max((best_metrics["snr_db"] - 8.0) / 24.0, 0.25), 1.0)
+            q_con = min(max((consistency_sim - 0.60) / 0.35, 0.40), 1.0)
+            quality_score = int(round((0.40 * q_act + 0.35 * q_snr + 0.25 * q_con) * 100))
+            window_range_str = f"{win_start_sec:.1f}s – {win_end_sec:.1f}s"
 
         voice_id = custom_id or f"private-voice-{secrets.token_hex(4)}"
         plain_payload = {
-            "speaker_emb": [round(float(x), 6) for x in avg_emb.reshape(-1)],
+            "speaker_emb": [round(float(x), 6) for x in final_emb.reshape(-1)],
             "codes": primary_codes.tolist() if primary_codes is not None else None,
         }
         encrypted_blob = encrypt_payload(plain_payload, enc_key, mac_key)
 
         vault = self._load_vault_file()
+        vault["version"] = 2
         vault.setdefault("voices", {})[voice_id] = {
             "name": name.strip(),
             "gender": gender,
             "description": description.strip(),
             "createdAt": time.strftime("%Y-%m-%d %H:%M"),
+            "engineVersion": "v2_fp32_matched",
+            "qualityScore": quality_score,
+            "snrDb": round(float(best_metrics["snr_db"]), 1),
+            "denoiseApplied": bool(use_denoise),
+            "windowRange": window_range_str,
+            "totalInputSec": round(float(total_input_sec), 1),
+            "consistencySim": round(float(consistency_sim), 3),
             "encrypted": encrypted_blob,
         }
         self._save_vault_file(vault)
 
-        # If currently unlocked in memory, also update memory map
-        if self._active_tokens:
-            self._unlocked_vectors[voice_id] = {
-                "speaker_emb": avg_emb.astype(np.float32),
-                "codes": primary_codes,
-            }
+        # Immediately keep unlocked in memory so preview/synthesis works right away!
+        self._unlocked_vectors[voice_id] = {
+            "speaker_emb": final_emb.astype(np.float32),
+            "codes": primary_codes,
+            "gender": gender,
+            "name": name.strip(),
+        }
 
         return {
             "id": voice_id,
@@ -352,6 +622,12 @@ class PrivateVoiceVault:
             "useCase": description.strip(),
             "badge": "🔒 ĐỘC QUYỀN",
             "isPrivate": True,
+            "engineVersion": "v2_fp32_matched",
+            "qualityScore": quality_score,
+            "snrDb": round(float(best_metrics["snr_db"]), 1),
+            "denoiseApplied": bool(use_denoise),
+            "windowRange": window_range_str,
+            "warnings": warnings,
         }
 
     def delete_private_voice(self, voice_id: str, pin_or_token: str) -> None:

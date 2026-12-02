@@ -151,7 +151,7 @@
 
   document.querySelectorAll('.btn-buy-plan').forEach(btn => {
     btn.addEventListener('click', () => {
-      openVietqrModal(btn.getAttribute('data-plan') || 'VIP Tháng', btn.getAttribute('data-amount') || '25000');
+      openVietqrModal(btn.getAttribute('data-plan') || 'Gói Thường', btn.getAttribute('data-amount') || '35000');
     });
   });
 
@@ -578,6 +578,9 @@
   const cloneVoiceNameInput = document.getElementById('cloneVoiceNameInput');
   const cloneVoiceGenderSelect = document.getElementById('cloneVoiceGenderSelect');
   const cloneVoiceDescInput = document.getElementById('cloneVoiceDescInput');
+  const cloneDenoiseModeSelect = document.getElementById('cloneDenoiseModeSelect');
+  const cloneStartSecInput = document.getElementById('cloneStartSecInput');
+  const cloneEndSecInput = document.getElementById('cloneEndSecInput');
   const cloneAudioFileInput = document.getElementById('cloneAudioFileInput');
   const btnPickCloneFile = document.getElementById('btnPickCloneFile');
   const btnRecordCloneMic = document.getElementById('btnRecordCloneMic');
@@ -591,6 +594,8 @@
   let pendingCloneBlob = null;
   let micRecorder = null;
   let micChunks = [];
+  let micTimerInterval = null;
+  let micStartedAt = 0;
   let lastVaultVoices = [];
   let lastVaultUnlocked = false;
 
@@ -665,7 +670,7 @@
                 </span>
               </h4>
               <p class="text-[11px] text-slate-300 mt-1 leading-relaxed">${escapeHtmlSafe(dispUse)}</p>
-              ${v.createdAt ? `<p class="text-[10px] text-slate-500 mt-1 font-mono">${isVi ? 'Mã hóa lúc:' : 'Encrypted:'} ${escapeHtmlSafe(v.createdAt)} • 48,000 Hz</p>` : ''}
+              ${v.createdAt ? `<p class="text-[10px] text-slate-500 mt-1 font-mono">${isVi ? 'Mã hóa lúc:' : 'Encrypted:'} ${escapeHtmlSafe(v.createdAt)} • 48,000 Hz${v.engineVersion === 'v2_fp32_matched' ? ` • <span class="text-emerald-400">FP32 Chuẩn gốc${v.qualityScore ? ` (${v.qualityScore}%)` : ''}</span>` : ` • <span class="text-amber-300">${isVi ? 'Bản cũ — nên nhân bản lại' : 'Legacy — re-clone recommended'}</span>`}</p>` : ''}
             </div>
           </div>
           <button type="button" class="btn-delete-private-voice text-slate-500 hover:text-rose-400 text-xs p-1 cursor-pointer transition" data-voice-id="${v.id}" data-voice-name="${escapeHtmlSafe(v.name)}" title="${isVi ? 'Xóa vĩnh viễn giọng này khỏi két sắt' : 'Permanently delete from vault'}">
@@ -918,22 +923,57 @@
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        // Disable aggressive WebRTC phone-call DSP (echoCancellation/noiseSuppression/AGC) that makes cloned voices metallic & distorted!
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+              sampleRate: 48000,
+              channelCount: 1
+            }
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
         micChunks = [];
-        micRecorder = new MediaRecorder(stream);
+        const preferredMime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m));
+        micRecorder = preferredMime ? new MediaRecorder(stream, { mimeType: preferredMime, audioBitsPerSecond: 192000 }) : new MediaRecorder(stream);
         micRecorder.ondataavailable = (ev) => {
           if (ev.data && ev.data.size > 0) micChunks.push(ev.data);
         };
         micRecorder.onstop = () => {
+          if (micTimerInterval) {
+            clearInterval(micTimerInterval);
+            micTimerInterval = null;
+          }
+          const recSec = Math.max(1, Math.round((Date.now() - micStartedAt) / 1000));
           stream.getTracks().forEach(t => t.stop());
           const blob = new Blob(micChunks, { type: micRecorder.mimeType || 'audio/webm' });
-          setSelectedCloneSample(blob, `Thu-am-truc-tiep-${new Date().toLocaleTimeString('vi-VN')}.webm`);
-          if (recordCloneMicText) recordCloneMicText.textContent = 'Thu Âm Micro';
+          setSelectedCloneSample(blob, `Thu-am-48kHz-${recSec}s-${new Date().toLocaleTimeString('vi-VN')}.webm`);
+          if (recordCloneMicText) recordCloneMicText.textContent = isViStudio() ? 'Thu Âm Micro' : 'Record Mic';
           btnRecordCloneMic.classList.remove('bg-rose-600', 'text-white', 'animate-pulse');
-          if (typeof showToast === 'function') showToast('Đã hoàn tất thu âm giọng mẫu!', 'success');
+          if (typeof showToast === 'function') {
+            showToast(
+              recSec < 5
+                ? `Đã thu ${recSec}s (hơi ngắn — nên thu 8–15s rõ chữ để giống giọng nhất!).`
+                : `Đã hoàn tất thu âm phòng thu ${recSec}s! Bấm Nhân Bản để tạo giọng 48kHz.`,
+              recSec < 5 ? 'warning' : 'success'
+            );
+          }
         };
+        micStartedAt = Date.now();
         micRecorder.start();
-        if (recordCloneMicText) recordCloneMicText.textContent = 'Đang thu... (Bấm để dừng)';
+        const updateTimer = () => {
+          const s = Math.floor((Date.now() - micStartedAt) / 1000);
+          if (recordCloneMicText) {
+            recordCloneMicText.textContent = `Đang thu ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')} (Bấm dừng)`;
+          }
+        };
+        updateTimer();
+        micTimerInterval = setInterval(updateTimer, 500);
         btnRecordCloneMic.classList.add('bg-rose-600', 'text-white', 'animate-pulse');
       } catch (err) {
         if (typeof showToast === 'function') showToast('Không thể truy cập Micro: ' + err.message, 'error');
@@ -950,6 +990,9 @@
       const name = (cloneVoiceNameInput?.value || '').trim() || '👑 Giọng Độc Quyền Của Tôi';
       const gender = cloneVoiceGenderSelect?.value || 'Nam';
       const description = (cloneVoiceDescInput?.value || '').trim() || 'Giọng nhân bản cá nhân độc quyền (48kHz Studio)';
+      const denoiseMode = cloneDenoiseModeSelect?.value || 'auto';
+      const startSec = Math.max(0, parseFloat(cloneStartSecInput?.value || '0') || 0);
+      const endSec = Math.max(0, parseFloat(cloneEndSecInput?.value || '0') || 0);
 
       if (typeof window.ensurePrivateVoiceAuthorized === 'function') {
         const ok = await window.ensurePrivateVoiceAuthorized('private-enroll');
@@ -958,9 +1001,9 @@
 
       const origHtml = btnCreateCloneVoice.innerHTML;
       btnCreateCloneVoice.disabled = true;
-      btnCreateCloneVoice.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang phân tích thanh quản & mã hóa 48kHz...';
+      btnCreateCloneVoice.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang trích xuất thanh quản FP32 48kHz...';
       if (cloneVoiceStatus) {
-        cloneVoiceStatus.innerHTML = '<span class="text-amber-300 font-semibold"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang lọc tạp âm phòng thu, trích xuất đa cửa sổ thanh quản & mã hóa PBKDF2-SHA256 (~5-12 giây)...</span>';
+        cloneVoiceStatus.innerHTML = '<span class="text-amber-300 font-semibold"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Đang chọn đoạn thoại sạch đồng nhất nhất, trích xuất thanh quản FP32 chuẩn gốc & mã hóa PBKDF2-SHA256 (~5-12 giây)...</span>';
       }
 
       try {
@@ -986,11 +1029,19 @@
             name,
             gender,
             description,
+            denoiseMode,
+            startSec,
+            endSec,
             audioBase64: base64Audio
           })
         });
         const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || 'Không thể nhân bản giọng đọc');
+        if (!res.ok || !data.success) {
+          if (data.code === 'VOICE_CLONE_NOT_ALLOWED' && typeof switchView === 'function') {
+            setTimeout(() => switchView('viewPricing'), 800);
+          }
+          throw new Error(data.error || 'Không thể nhân bản giọng đọc');
+        }
 
         if (typeof window.reloadAllVoicesCatalog === 'function') await window.reloadAllVoicesCatalog();
         await loadAndRenderVoiceCatalog();
@@ -998,14 +1049,23 @@
 
         if (cloneVoiceNameInput) cloneVoiceNameInput.value = '';
         if (cloneVoiceDescInput) cloneVoiceDescInput.value = '';
+        if (cloneStartSecInput) cloneStartSecInput.value = '';
+        if (cloneEndSecInput) cloneEndSecInput.value = '';
         pendingCloneBlob = null;
         if (cloneSamplePreviewPlayer) cloneSamplePreviewPlayer.classList.add('hidden');
-        if (cloneSelectedFileName) cloneSelectedFileName.textContent = 'Đã nhân bản & khóa bảo mật vào Két Sắt thành công!';
+        if (cloneSelectedFileName) cloneSelectedFileName.textContent = 'Đã nhân bản chuẩn FP32 48kHz & khóa bảo mật vào Két Sắt thành công!';
+        const vInfo = data.voice || {};
+        const qMeta = vInfo.qualityScore
+          ? ` (Độ khớp: ${vInfo.qualityScore}% • Đoạn trích: ${vInfo.windowRange || '0-7s'} • SNR: ${vInfo.snrDb || 0}dB • ${vInfo.denoiseApplied ? 'Có lọc ồn' : 'Giữ nguyên bản sạch'})`
+          : '';
+        const warnHtml = Array.isArray(vInfo.warnings) && vInfo.warnings.length
+          ? `<div class="text-amber-300 text-[11px] mt-1"><i class="fa-solid fa-circle-info mr-1"></i>${escapeHtmlSafe(vInfo.warnings.join(' '))}</div>`
+          : '';
         if (cloneVoiceStatus) {
-          cloneVoiceStatus.innerHTML = `<span class="text-emerald-400 font-bold"><i class="fa-solid fa-circle-check mr-1"></i> Hoàn tất! Giọng "${escapeHtmlSafe(data.voice?.name || name)}" đã sẵn sàng ở chuẩn 48kHz!</span>`;
+          cloneVoiceStatus.innerHTML = `<span class="text-emerald-400 font-bold"><i class="fa-solid fa-circle-check mr-1"></i> Hoàn tất FP32! Giọng "${escapeHtmlSafe(vInfo.name || name)}" đã sẵn sàng${escapeHtmlSafe(qMeta)}</span>${warnHtml}`;
         }
         if (typeof showToast === 'function') {
-          showToast(`👑 Đã nhân bản & mã hóa giọng "${data.voice?.name || name}" thành công!`, 'success');
+          showToast(`👑 Đã nhân bản chuẩn FP32 giọng "${vInfo.name || name}" thành công! Bấm "Nghe thử 48kHz" để kiểm tra.`, 'success');
         }
       } catch (err) {
         if (cloneVoiceStatus) {

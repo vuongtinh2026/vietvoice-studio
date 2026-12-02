@@ -18,20 +18,24 @@ import { execSync } from 'node:child_process';
 const PLAN_CONFIGS = {
   free: {
     id: 'free',
-    nameVi: 'Gói Khởi Đầu',
-    nameEn: 'Starter Plan',
+    nameVi: 'Gói Khởi Đầu (Miễn Phí)',
+    nameEn: 'Starter Plan (Free)',
     maxChars: 100000,
+    maxDubMinutes: 5,
+    allowVoiceClone: false,
     unlimited: false,
     priceVnd: 0,
     defaultDays: 30
   },
   basic: {
     id: 'basic',
-    nameVi: 'Gói Thường (25.000đ)',
-    nameEn: 'Basic Creator ($1.99)',
+    nameVi: 'Gói Thường (35.000đ)',
+    nameEn: 'Basic Creator ($2.49)',
     maxChars: 1000000,
+    maxDubMinutes: 25,
+    allowVoiceClone: true,
     unlimited: false,
-    priceVnd: 25000,
+    priceVnd: 35000,
     defaultDays: 30
   },
   standard: {
@@ -39,6 +43,8 @@ const PLAN_CONFIGS = {
     nameVi: 'Gói Phổ Thông (75.000đ)',
     nameEn: 'Standard Pro ($4.99)',
     maxChars: 10000000,
+    maxDubMinutes: 100,
+    allowVoiceClone: true,
     unlimited: false,
     priceVnd: 75000,
     defaultDays: 30
@@ -47,18 +53,22 @@ const PLAN_CONFIGS = {
     id: 'vip',
     nameVi: 'Gói VIP (150.000đ)',
     nameEn: 'VIP Studio ($9.99)',
-    maxChars: 100000000,
+    maxChars: 50000000,
+    maxDubMinutes: 500,
+    allowVoiceClone: true,
     unlimited: false,
     priceVnd: 150000,
     defaultDays: 30
   },
   unlimited: {
     id: 'unlimited',
-    nameVi: 'Gói Không Giới Hạn (299.000đ)',
+    nameVi: 'Gói Không Giới Hạn (300.000đ)',
     nameEn: 'Unlimited Enterprise ($19.99)',
     maxChars: 999999999999,
+    maxDubMinutes: 999999,
+    allowVoiceClone: true,
     unlimited: true,
-    priceVnd: 299000,
+    priceVnd: 300000,
     defaultDays: 30
   }
 };
@@ -174,8 +184,12 @@ export function createLicenseManager(baseDir, dataDir = null) {
             customerContact: '0909.xxx.xxx (Zalo)',
             planId: 'basic',
             planName: PLAN_CONFIGS.basic.nameVi,
-            priceVnd: 25000,
-            maxChars: 1000000,
+            priceVnd: PLAN_CONFIGS.basic.priceVnd,
+            maxChars: PLAN_CONFIGS.basic.maxChars,
+            maxDubMinutes: PLAN_CONFIGS.basic.maxDubMinutes,
+            maxDubSeconds: PLAN_CONFIGS.basic.maxDubMinutes * 60,
+            usedDubSeconds: 0,
+            allowVoiceClone: true,
             unlimited: false,
             usedChars: 0,
             status: 'active',
@@ -273,12 +287,15 @@ export function createLicenseManager(baseDir, dataDir = null) {
     const cleanHwid = (hwid || getLocalMachineHardwareInfo().hwid).trim().toUpperCase();
     const now = Date.now();
     const thirtyDays = 30 * 86400 * 1000;
+    const defaultMaxDubSec = (PLAN_CONFIGS.free.maxDubMinutes || 5) * 60;
     if (!db.hwidTrials[cleanHwid]) {
       db.hwidTrials[cleanHwid] = {
         hwid: cleanHwid,
         machineLabel: machineLabel || 'Thiết bị dùng thử',
         maxChars: db.settings.freeTrialCharsPerMachine || 100000,
         usedChars: 0,
+        maxDubSeconds: defaultMaxDubSec,
+        usedDubSeconds: 0,
         periodStartMs: now,
         firstSeenAt: now,
         lastUsedAt: now
@@ -286,11 +303,22 @@ export function createLicenseManager(baseDir, dataDir = null) {
       saveDb();
     } else {
       const rec = db.hwidTrials[cleanHwid];
+      let dirty = false;
+      if (typeof rec.maxDubSeconds !== 'number' || rec.maxDubSeconds <= 0) {
+        rec.maxDubSeconds = defaultMaxDubSec;
+        dirty = true;
+      }
+      if (typeof rec.usedDubSeconds !== 'number') {
+        rec.usedDubSeconds = 0;
+        dirty = true;
+      }
       if (now - (rec.periodStartMs || 0) >= thirtyDays) {
         rec.usedChars = 0;
+        rec.usedDubSeconds = 0;
         rec.periodStartMs = now;
-        saveDb();
+        dirty = true;
       }
+      if (dirty) saveDb();
     }
     return db.hwidTrials[cleanHwid];
   }
@@ -353,7 +381,15 @@ export function createLicenseManager(baseDir, dataDir = null) {
         saveDb();
       }
 
-      const remaining = lic.unlimited ? Infinity : Math.max(0, lic.maxChars - (lic.usedChars || 0));
+      const planDef = PLAN_CONFIGS[lic.planId] || PLAN_CONFIGS.basic;
+      const isUnl = Boolean(lic.unlimited || planDef.unlimited);
+      const maxDubMin = typeof lic.maxDubMinutes === 'number' ? lic.maxDubMinutes : planDef.maxDubMinutes;
+      const maxDubSec = typeof lic.maxDubSeconds === 'number' ? lic.maxDubSeconds : (maxDubMin * 60);
+      const usedDubSec = Math.max(0, Number(lic.usedDubSeconds || 0));
+      const remDubSec = isUnl ? Infinity : Math.max(0, maxDubSec - usedDubSec);
+      const allowClone = typeof lic.allowVoiceClone === 'boolean' ? lic.allowVoiceClone : Boolean(planDef.allowVoiceClone);
+
+      const remaining = isUnl ? Infinity : Math.max(0, lic.maxChars - (lic.usedChars || 0));
       const daysLeft = lic.expiresAt ? Math.max(0, Math.ceil((lic.expiresAt - Date.now()) / (86400 * 1000))) : 30;
 
       return {
@@ -363,10 +399,16 @@ export function createLicenseManager(baseDir, dataDir = null) {
         customerName: lic.customerName,
         planId: lic.planId,
         planName: lic.planName,
-        unlimited: Boolean(lic.unlimited),
+        unlimited: isUnl,
         maxChars: lic.maxChars,
         usedChars: lic.usedChars || 0,
-        remainingChars: lic.unlimited ? null : remaining,
+        remainingChars: isUnl ? null : remaining,
+        maxDubMinutes: isUnl ? null : maxDubMin,
+        maxDubSeconds: isUnl ? null : maxDubSec,
+        usedDubSeconds: usedDubSec,
+        remainingDubSeconds: isUnl ? null : remDubSec,
+        remainingDubMinutes: isUnl ? null : Number((remDubSec / 60).toFixed(1)),
+        allowVoiceClone: allowClone,
         boundHwid: lic.boundHwid || effectiveHwid,
         boundMachineLabel: lic.boundMachineLabel || effectiveLabel,
         hwid: effectiveHwid,
@@ -389,6 +431,9 @@ export function createLicenseManager(baseDir, dataDir = null) {
 
     const trial = getOrInitHwidTrial(effectiveHwid, effectiveLabel);
     const remaining = Math.max(0, trial.maxChars - (trial.usedChars || 0));
+    const maxDubSec = Number(trial.maxDubSeconds || (PLAN_CONFIGS.free.maxDubMinutes * 60));
+    const usedDubSec = Math.max(0, Number(trial.usedDubSeconds || 0));
+    const remDubSec = Math.max(0, maxDubSec - usedDubSec);
     return {
       ok: true,
       mode: 'hwid_trial',
@@ -400,6 +445,12 @@ export function createLicenseManager(baseDir, dataDir = null) {
       maxChars: trial.maxChars,
       usedChars: trial.usedChars || 0,
       remainingChars: remaining,
+      maxDubMinutes: Math.round(maxDubSec / 60),
+      maxDubSeconds: maxDubSec,
+      usedDubSeconds: usedDubSec,
+      remainingDubSeconds: remDubSec,
+      remainingDubMinutes: Number((remDubSec / 60).toFixed(1)),
+      allowVoiceClone: false,
       boundHwid: effectiveHwid,
       boundMachineLabel: trial.machineLabel,
       hwid: effectiveHwid,
@@ -410,9 +461,18 @@ export function createLicenseManager(baseDir, dataDir = null) {
   }
 
   /**
-   * Pre-check + Deduct characters atomically on the Server!
+   * Pre-check + Deduct characters & dubbing seconds atomically on the Server!
    */
-  function authorizeAndConsume({ licenseKey = '', hwid = '', machineLabel = '', clientIp = '', chars = 0, dryRun = false }) {
+  function authorizeAndConsume({
+    licenseKey = '',
+    hwid = '',
+    machineLabel = '',
+    clientIp = '',
+    chars = 0,
+    dubSeconds = 0,
+    requireVoiceClone = false,
+    dryRun = false
+  }) {
     const status = inspectOrActivateStatus({
       licenseKey,
       hwid,
@@ -422,6 +482,18 @@ export function createLicenseManager(baseDir, dataDir = null) {
     });
 
     if (!status.ok) return status;
+
+    if (requireVoiceClone && !status.allowVoiceClone) {
+      return {
+        ok: false,
+        code: 'VOICE_CLONE_NOT_ALLOWED',
+        status: 403,
+        hwid: status.hwid,
+        planId: status.planId,
+        allowVoiceClone: false,
+        error: '🔒 Gói Miễn Phí (0đ) chưa hỗ trợ Nhân bản giọng nói! Vui lòng nâng cấp từ Gói Thường (35.000đ/tháng) trở lên để mở khóa tính năng Nhân bản giọng 48kHz.'
+      };
+    }
 
     const cost = Math.max(0, Math.round(Number(chars) || 0));
     if (!status.unlimited && cost > (status.remainingChars ?? 0)) {
@@ -435,24 +507,57 @@ export function createLicenseManager(baseDir, dataDir = null) {
       };
     }
 
-    if (!dryRun && cost > 0) {
+    const dubCost = Math.max(0, Math.round(Number(dubSeconds) || 0));
+    if (!status.unlimited && dubCost > 0) {
+      const remDub = Number(status.remainingDubSeconds ?? 0);
+      // Allow tiny 3-second rounding grace when checking exact file length vs plan minute cap
+      if (dubCost > remDub + 3) {
+        const needMin = (dubCost / 60).toFixed(1);
+        const leftMin = (remDub / 60).toFixed(1);
+        const maxMin = status.maxDubMinutes || 5;
+        return {
+          ok: false,
+          code: 'DUB_QUOTA_EXCEEDED',
+          status: 402,
+          hwid: status.hwid,
+          remainingDubSeconds: remDub,
+          maxDubSeconds: status.maxDubSeconds,
+          error: `⏱️ Vượt hạn mức Dịch Audio/Video của gói (${maxMin} phút/tháng)! Đoạn cần dịch dài ~${needMin} phút nhưng bạn chỉ còn ${leftMin} phút. Hãy chọn khung thời gian ngắn hơn hoặc nâng cấp gói cước!`
+        };
+      }
+    }
+
+    if (!dryRun && (cost > 0 || dubCost > 0)) {
       const now = Date.now();
       if (status.mode === 'licensed') {
         const lic = db.licenses[status.key];
+        const planDef = PLAN_CONFIGS[lic.planId] || PLAN_CONFIGS.basic;
+        if (typeof lic.maxDubSeconds !== 'number') {
+          lic.maxDubMinutes = planDef.maxDubMinutes;
+          lic.maxDubSeconds = planDef.maxDubMinutes * 60;
+        }
         lic.usedChars = (lic.usedChars || 0) + cost;
+        lic.usedDubSeconds = (lic.usedDubSeconds || 0) + dubCost;
         lic.totalRequests = (lic.totalRequests || 0) + 1;
         lic.lastUsedAt = now;
         lic.lastIp = clientIp || lic.lastIp;
         saveDb();
         status.usedChars = lic.usedChars;
         status.remainingChars = lic.unlimited ? null : Math.max(0, lic.maxChars - lic.usedChars);
+        status.usedDubSeconds = lic.usedDubSeconds;
+        status.remainingDubSeconds = lic.unlimited ? null : Math.max(0, lic.maxDubSeconds - lic.usedDubSeconds);
+        status.remainingDubMinutes = lic.unlimited ? null : Number((status.remainingDubSeconds / 60).toFixed(1));
       } else {
         const trial = getOrInitHwidTrial(status.hwid, status.machineLabel);
         trial.usedChars = (trial.usedChars || 0) + cost;
+        trial.usedDubSeconds = (trial.usedDubSeconds || 0) + dubCost;
         trial.lastUsedAt = now;
         saveDb();
         status.usedChars = trial.usedChars;
         status.remainingChars = Math.max(0, trial.maxChars - trial.usedChars);
+        status.usedDubSeconds = trial.usedDubSeconds;
+        status.remainingDubSeconds = Math.max(0, (trial.maxDubSeconds || 300) - trial.usedDubSeconds);
+        status.remainingDubMinutes = Number((status.remainingDubSeconds / 60).toFixed(1));
       }
     }
 
@@ -517,6 +622,10 @@ export function createLicenseManager(baseDir, dataDir = null) {
       planName: plan.nameVi,
       priceVnd: plan.priceVnd,
       maxChars,
+      maxDubMinutes: plan.maxDubMinutes,
+      maxDubSeconds: plan.unlimited ? 999999 * 60 : plan.maxDubMinutes * 60,
+      usedDubSeconds: 0,
+      allowVoiceClone: Boolean(plan.allowVoiceClone),
       unlimited: Boolean(plan.unlimited),
       usedChars: 0,
       status: 'active',
@@ -553,6 +662,7 @@ export function createLicenseManager(baseDir, dataDir = null) {
       lic.boundAt = null;
     } else if (action === 'reset_used') {
       lic.usedChars = 0;
+      lic.usedDubSeconds = 0;
     } else if (action === 'topup') {
       if (Number(addChars) > 0) {
         lic.maxChars = (lic.maxChars || 0) + Number(addChars);
@@ -567,6 +677,9 @@ export function createLicenseManager(baseDir, dataDir = null) {
         lic.planName = p.nameVi;
         lic.unlimited = p.unlimited;
         lic.maxChars = p.maxChars;
+        lic.maxDubMinutes = p.maxDubMinutes;
+        lic.maxDubSeconds = p.unlimited ? 999999 * 60 : p.maxDubMinutes * 60;
+        lic.allowVoiceClone = Boolean(p.allowVoiceClone);
         lic.priceVnd = (lic.priceVnd || 0) + p.priceVnd;
       }
     } else if (action === 'delete') {
@@ -781,14 +894,14 @@ HƯỚNG DẪN CÀI ĐẶT & KÍCH HOẠT VOXLY AI STUDIO (BẢN MÁY KHÁCH)
 
   function resolvePlanFromAmount(amountVnd, explicitPlanId = '') {
     if (explicitPlanId && PLAN_CONFIGS[explicitPlanId]) return PLAN_CONFIGS[explicitPlanId];
-    const amt = Number(amountVnd) || 25000;
+    const amt = Number(amountVnd) || 35000;
     if (amt >= 299000) return PLAN_CONFIGS.unlimited;
     if (amt >= 150000) return PLAN_CONFIGS.vip;
     if (amt >= 75000) return PLAN_CONFIGS.standard;
     return PLAN_CONFIGS.basic;
   }
 
-  function createOrder({ planId = '', amountVnd = 25000, customerName = '', customerContact = '', clientHwid = '', clientMachineLabel = '' }) {
+  function createOrder({ planId = '', amountVnd = 35000, customerName = '', customerContact = '', clientHwid = '', clientMachineLabel = '' }) {
     const plan = resolvePlanFromAmount(amountVnd, planId);
     let orderCode = `VVDON${Math.floor(100000 + Math.random() * 900000)}`;
     while (db.orders[orderCode]) {
@@ -804,7 +917,7 @@ HƯỚNG DẪN CÀI ĐẶT & KÍCH HOẠT VOXLY AI STUDIO (BẢN MÁY KHÁCH)
       orderCode,
       planId: plan.id,
       planName: plan.nameVi,
-      amountVnd: plan.priceVnd || Number(amountVnd) || 25000,
+      amountVnd: plan.priceVnd || Number(amountVnd) || 35000,
       customerName: (customerName || 'Khách đặt mua mới').trim(),
       customerContact: (customerContact || '').trim(),
       clientHwid: hwid,

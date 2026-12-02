@@ -781,6 +781,13 @@
 
     let data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
+      if ((data.code === 'DUB_QUOTA_EXCEEDED' || data.code === 'QUOTA_EXCEEDED') && typeof window.switchStudioView === 'function') {
+        setTimeout(() => window.switchStudioView('viewPricing'), 900);
+      }
+      if ((res.status === 403 || data.code === 'private_locked') && typeof window.setOwnerToken === 'function') {
+        window.setOwnerToken('');
+        if (typeof window.refreshVaultStatusUI === 'function') window.refreshVaultStatusUI();
+      }
       throw new Error(data.error || `HTTP ${res.status}`);
     }
     if (data.async && data.jobId) {
@@ -991,6 +998,13 @@
 
     let data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
+      if ((data.code === 'DUB_QUOTA_EXCEEDED' || data.code === 'QUOTA_EXCEEDED') && typeof window.switchStudioView === 'function') {
+        setTimeout(() => window.switchStudioView('viewPricing'), 900);
+      }
+      if ((res.status === 403 || data.code === 'private_locked') && typeof window.setOwnerToken === 'function') {
+        window.setOwnerToken('');
+        if (typeof window.refreshVaultStatusUI === 'function') window.refreshVaultStatusUI();
+      }
       throw new Error(data.error || `HTTP ${res.status}`);
     }
     if (data.async && data.jobId) {

@@ -253,6 +253,9 @@
           <div id="sidebarQuotaUsedSub" class="text-[10px] text-slate-400 mt-1">
             Đã dùng: <b class="text-purple-300 font-mono">0</b> ký tự
           </div>
+          <div id="sidebarQuotaDubSub" class="text-[10px] text-slate-400 mt-0.5">
+            Dịch Audio: <b class="text-cyan-300 font-mono">5</b> / 5 phút • Clone: <b class="text-rose-300">Không</b>
+          </div>
         </div>
 
         <!-- Live Acoustic Daemon Telemetry -->
@@ -1619,15 +1622,35 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
 
         <!-- Card 2: Clone New Voice -->
         <div class="glass-panel rounded-3xl p-6 border border-purple-400/35 flex flex-col gap-4">
+          <!-- Free Plan Gate Banner (shown on Customer Client Free tier) -->
+          <div id="clonePlanLockBanner" class="hidden p-4 rounded-2xl bg-amber-500/15 border border-amber-400/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="text-xs text-amber-100 leading-relaxed">
+              <div class="font-extrabold text-amber-300 flex items-center gap-1.5">
+                <i class="fa-solid fa-crown"></i>
+                <span class="lang-only-vi">Tính năng Nhân Bản Giọng Nói yêu cầu từ Gói Thường (35.000đ/tháng) trở lên</span>
+                <span class="lang-only-global hidden">Voice Cloning requires Basic Creator ($2.49/mo) or higher</span>
+              </div>
+              <p class="text-[11px] text-amber-200/85 mt-0.5">
+                <span class="lang-only-vi">Gói Miễn Phí (0đ) hỗ trợ 100.000 ký tự & 5 phút dịch audio/tháng, chưa mở khóa Nhân bản giọng. Nâng cấp chỉ từ 35.000đ/tháng để nhân bản giọng chuẩn FP32 48kHz!</span>
+                <span class="lang-only-global hidden">Starter Plan includes 100k chars & 5 min dubbing/mo (no voice cloning). Upgrade from $2.49/mo to unlock FP32 48kHz Voice Cloning.</span>
+              </p>
+            </div>
+            <button type="button" data-jump-view="viewPricing" class="btn-gold-imperial px-4 py-2 rounded-xl text-slate-950 font-extrabold text-xs shrink-0 cursor-pointer">
+              <i class="fa-solid fa-arrow-up-right-from-square mr-1"></i>
+              <span class="lang-only-vi">Nâng Cấp Ngay</span>
+              <span class="lang-only-global hidden">Upgrade Now</span>
+            </button>
+          </div>
+
           <div class="pb-3 border-b border-white/10">
             <h3 class="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
               <i class="fa-solid fa-dna text-purple-400"></i>
-              <span class="lang-only-vi">Nhân Bản Thêm Giọng Nói Mới (Multi-Window Acoustic 48kHz)</span>
-              <span class="lang-only-global hidden">Clone a New Personal Voice (Multi-Window 48kHz Acoustic)</span>
+              <span class="lang-only-vi">Nhân Bản Thêm Giọng Nói Mới (Chuẩn Gốc FP32 • 48kHz Studio)</span>
+              <span class="lang-only-global hidden">Clone a New Personal Voice (Lossless FP32 • 48kHz Studio)</span>
             </h3>
             <p class="text-xs text-slate-300/90 mt-1">
-              <span class="lang-only-vi">Tải lên file thu âm giọng thật (.MP3, .WAV, .M4A... dài 15 giây – 3 phút, không nhạc nền) hoặc thu trực tiếp bằng Micro để AI trích xuất màu giọng 48kHz và khóa vào két sắt riêng.</span>
-              <span class="lang-only-global hidden">Upload a clean voice recording (.MP3, .WAV, .M4A... 15s – 3 min, no background music) or record directly via Microphone to extract a 48kHz voice profile into your encrypted vault.</span>
+              <span class="lang-only-vi">Khuyên dùng <b>đoạn 1 người nói rõ chữ dài 6 – 20 giây, không nhạc nền, không pha giọng khác</b> (.MP3, .WAV, .M4A, .MP4...) hoặc thu trực tiếp bằng Micro phòng thu. AI tự động tìm đoạn sạch đồng nhất nhất & khóa bằng chuẩn FP32!</span>
+              <span class="lang-only-global hidden">Recommended: <b>6 – 20s clean solo speech with no background music</b> (.MP3, .WAV, .M4A, .MP4...) or direct Studio Mic recording. AI extracts the cleanest matched FP32 voice signature!</span>
             </p>
           </div>
 
@@ -1651,6 +1674,34 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
             </div>
           </div>
 
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+            <div class="md:col-span-6">
+              <label class="text-[11px] font-bold text-slate-300 block mb-1">
+                <span class="lang-only-vi">Chế độ xử lý tạp âm giọng mẫu</span>
+                <span class="lang-only-global hidden">Reference Audio Denoise Mode</span>
+              </label>
+              <select id="cloneDenoiseModeSelect" class="w-full bg-[#050811] border border-white/15 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-purple-500">
+                <option value="auto" selected>Tự động thông minh (Sạch giữ 100% nguyên bản, ồn tự lọc)</option>
+                <option value="off">Tắt lọc tạp âm (File phòng thu đã sạch — Giống giọng gốc nhất)</option>
+                <option value="on">Bật lọc tạp âm mạnh (Thu bằng Micro có tiếng quạt/ồn nền)</option>
+              </select>
+            </div>
+            <div class="md:col-span-3">
+              <label class="text-[11px] font-bold text-slate-300 block mb-1">
+                <span class="lang-only-vi">Trích từ giây (Tuỳ chọn)</span>
+                <span class="lang-only-global hidden">Clip Start sec (Optional)</span>
+              </label>
+              <input type="number" id="cloneStartSecInput" min="0" step="0.5" placeholder="VD: 0 (Tự tìm)" class="w-full bg-[#050811] border border-white/15 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-purple-500">
+            </div>
+            <div class="md:col-span-3">
+              <label class="text-[11px] font-bold text-slate-300 block mb-1">
+                <span class="lang-only-vi">Đến giây (Tuỳ chọn)</span>
+                <span class="lang-only-global hidden">Clip End sec (Optional)</span>
+              </label>
+              <input type="number" id="cloneEndSecInput" min="0" step="0.5" placeholder="VD: 12 (Tự tìm)" class="w-full bg-[#050811] border border-white/15 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-purple-500">
+            </div>
+          </div>
+
           <div>
             <label class="text-[11px] font-bold text-slate-300 block mb-1">
               <span class="lang-only-vi">Ghi chú bản quyền / phong cách (Tuỳ chọn)</span>
@@ -1665,15 +1716,15 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
                 <i class="fa-solid fa-microphone-lines text-lg"></i>
               </div>
               <div>
-                <p id="cloneSelectedFileName" class="text-xs font-bold text-white">Chưa chọn file giọng mẫu (.mp3, .wav, .m4a, .ogg, .flac)</p>
+                <p id="cloneSelectedFileName" class="text-xs font-bold text-white">Chưa chọn file giọng mẫu (.mp3, .wav, .m4a, .mp4, .ogg, .flac)</p>
                 <p class="text-[11px] text-slate-400 mt-0.5">
-                  <span class="lang-only-vi">Khuyên dùng đoạn thu âm rõ chữ từ 15 giây – 2 phút để đạt độ chân thực cao nhất</span>
-                  <span class="lang-only-global hidden">Recommended: clear 15s – 2 min speech recording for maximum 48kHz fidelity</span>
+                  <span class="lang-only-vi">Mẹo để giống 95%+: Chọn đoạn 6–20 giây chỉ có 1 giọng nói rõ ràng, KHÔNG nhạc nền. Nếu file dài có nhiều giọng, nhập giây bắt đầu – kết thúc ở trên!</span>
+                  <span class="lang-only-global hidden">Tip for 95%+ fidelity: Use 6–20s of clean solo speech with NO music. For longer videos with multiple speakers, set Start/End seconds above.</span>
                 </p>
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <input type="file" id="cloneAudioFileInput" accept=".mp3,.wav,.m4a,.ogg,.flac,.webm,audio/*" class="hidden">
+              <input type="file" id="cloneAudioFileInput" accept=".mp3,.wav,.m4a,.ogg,.flac,.webm,.mp4,.mov,.mkv,audio/*,video/*" class="hidden">
               <button type="button" id="btnPickCloneFile" class="px-4 py-2 rounded-xl bg-purple-500/25 hover:bg-purple-500/40 text-purple-100 border border-purple-400/40 text-xs font-bold transition cursor-pointer flex items-center gap-1.5">
                 <i class="fa-solid fa-upload"></i>
                 <span class="lang-only-vi">Chọn File Giọng Mẫu</span>
@@ -1800,34 +1851,36 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
           <!-- 5-Tier Commercial Pricing Grid -->
           <div class="grid grid-cols-1 xl:grid-cols-6 gap-5 relative">
 
-            <!-- Plan 1: Gói Khởi Đầu (100.000 ký tự / 1 tháng) -->
+            <!-- Plan 1: Gói Khởi Đầu (Miễn Phí — 100.000 ký tự/tháng • Dịch Audio tối đa 5 phút/tháng • Không nhân bản giọng) -->
             <div class="pricing-card-base xl:col-span-2 p-6 rounded-3xl border border-white/10 flex flex-col justify-between gap-5">
               <div>
                 <div class="flex items-center justify-between">
-                  <span class="text-xs font-extrabold text-slate-300 uppercase tracking-wider"><span class="lang-only-vi">Gói Khởi Đầu</span><span class="lang-only-global hidden">Starter Plan</span></span>
-                  <span class="text-[10px] px-2.5 py-0.5 rounded-full bg-white/5 text-slate-300 border border-white/10 font-semibold">Starter</span>
+                  <span class="text-xs font-extrabold text-slate-300 uppercase tracking-wider"><span class="lang-only-vi">Gói Miễn Phí</span><span class="lang-only-global hidden">Free Starter</span></span>
+                  <span class="text-[10px] px-2.5 py-0.5 rounded-full bg-white/5 text-slate-300 border border-white/10 font-semibold">Free</span>
                 </div>
                 <div class="mt-3 flex flex-wrap items-baseline gap-1.5">
                   <span id="planPriceFree" class="text-3xl font-black font-display text-white">0</span>
                   <span class="plan-currency-unit text-xs font-semibold text-slate-400">VNĐ / 1 tháng</span>
                 </div>
                 <div class="mt-2 inline-block px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-bold text-emerald-300">
-                  <span class="lang-only-vi">🎁 100.000 ký tự / 1 tháng</span>
-                  <span class="lang-only-global hidden">🎁 100,000 characters / month</span>
+                  <span class="lang-only-vi">🎁 100.000 ký tự • Dịch tối đa 5 phút/tháng</span>
+                  <span class="lang-only-global hidden">🎁 100,000 chars • Up to 5 min dubbing/mo</span>
                 </div>
                 <p class="text-xs text-slate-400 mt-2.5">
-                  <span class="lang-only-vi">Trải nghiệm ngay chất lượng phòng thu 48kHz không tốn chi phí.</span>
-                  <span class="lang-only-global hidden">Test studio-quality 48kHz AI voices across 142 languages for free.</span>
+                  <span class="lang-only-vi">Trải nghiệm chất lượng phòng thu 48kHz & dịch audio cơ bản miễn phí.</span>
+                  <span class="lang-only-global hidden">Test studio-quality 48kHz AI voices & basic audio dubbing for free.</span>
                 </p>
                 <ul class="lang-only-vi text-xs text-slate-200 space-y-2.5 mt-4 pt-4 border-t border-white/10">
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span><b>100.000</b> ký tự dùng cho 1 tháng</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Nghe thử tức thì & tạo giọng AI chuẩn</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Tải xuống định dạng MP3 / WAV</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span><b>100.000</b> ký tự / tháng</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Dịch audio / video tối đa <b>5 phút / tháng</b></span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Tải xuống định dạng MP3 / WAV 48kHz</span></li>
+                  <li class="flex items-center gap-2 text-rose-300/90"><i class="fa-solid fa-xmark text-rose-400"></i> <span>Không nhân bản giọng nói</span></li>
                 </ul>
                 <ul class="lang-only-global hidden text-xs text-slate-200 space-y-2.5 mt-4 pt-4 border-t border-white/10">
                   <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span><b>100,000</b> characters / month</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>&lt;0.05s instant preview & standard AI voices</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Audio / Video dubbing up to <b>5 min / month</b></span></li>
                   <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Download compact MP3 & 48kHz WAV</span></li>
+                  <li class="flex items-center gap-2 text-rose-300/90"><i class="fa-solid fa-xmark text-rose-400"></i> <span>No Personal Voice Cloning</span></li>
                 </ul>
               </div>
               <button class="w-full py-3 bg-white/5 text-slate-300 border border-white/10 rounded-2xl text-xs font-bold cursor-default">
@@ -1836,7 +1889,7 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
               </button>
             </div>
 
-            <!-- Plan 2: Gói Thường (1.000.000 ký tự / 1 tháng - 25.000 VNĐ / $1.99) -->
+            <!-- Plan 2: Gói Thường (35.000 VNĐ — 1.000.000 ký tự/tháng • Dịch Audio tối đa 25 phút/tháng • Có nhân bản giọng) -->
             <div class="pricing-card-base xl:col-span-2 p-6 rounded-3xl border border-cyan-400/40 hover:border-cyan-300 flex flex-col justify-between gap-5">
               <div>
                 <div class="flex items-center justify-between">
@@ -1844,37 +1897,37 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
                   <span class="text-[10px] px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-200 border border-cyan-400/30 font-bold">Creator</span>
                 </div>
                 <div class="mt-3 flex flex-wrap items-baseline gap-1.5">
-                  <span id="planPriceBasic" class="text-3xl font-black font-display text-white">25.000</span>
+                  <span id="planPriceBasic" class="text-3xl font-black font-display text-white">35.000</span>
                   <span class="plan-currency-unit text-xs font-semibold text-slate-400">VNĐ / 1 tháng</span>
                 </div>
                 <div class="mt-2 inline-block px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-[11px] font-bold text-cyan-200">
-                  <span class="lang-only-vi">⚡ 1.000.000 ký tự / 1 tháng</span>
-                  <span class="lang-only-global hidden">⚡ 1,000,000 characters / month</span>
+                  <span class="lang-only-vi">⚡ 1.000.000 ký tự • Dịch 25 phút/tháng</span>
+                  <span class="lang-only-global hidden">⚡ 1,000,000 chars • 25 min dubbing/mo</span>
                 </div>
                 <p class="text-xs text-slate-400 mt-2.5">
                   <span class="lang-only-vi">Lý tưởng cho kênh TikTok, Reels, Shorts và thuyết minh clip ngắn.</span>
                   <span class="lang-only-global hidden">Ideal for TikTok, YouTube Shorts, Reels & short-form creators.</span>
                 </p>
                 <ul class="lang-only-vi text-xs text-slate-200 space-y-2.5 mt-4 pt-4 border-t border-white/10">
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span><b>1.000.000</b> ký tự / 1 tháng</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span>Mở khóa giọng Studio 48kHz & Quốc tế</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span>Đọc file Word (.docx) & chia chương</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span>Xuất MP3 Mono siêu nhẹ chất lượng cao</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span><b>1.000.000</b> ký tự / tháng</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span>Dịch audio / video tối đa <b>25 phút / tháng</b></span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span>Mở khóa <b>Nhân bản giọng nói 48kHz</b></span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span>Đọc file Word (.docx) & xuất MP3 / WAV</span></li>
                 </ul>
                 <ul class="lang-only-global hidden text-xs text-slate-200 space-y-2.5 mt-4 pt-4 border-t border-white/10">
                   <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span><b>1,000,000</b> characters / month</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span>48kHz Studio & 110-Country Global Voices</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span>Word (.docx) import & chapter splitter</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span>Commercial YouTube & TikTok license</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span>Audio / Video dubbing up to <b>25 min / month</b></span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span>Unlocks <b>48kHz Personal Voice Cloning</b></span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-cyan-400"></i> <span>Word (.docx) import & Commercial license</span></li>
                 </ul>
               </div>
-              <button class="btn-buy-plan w-full py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-extrabold rounded-2xl text-xs transition shadow-lg shadow-cyan-500/25 cursor-pointer" data-plan="Gói Thường - 1.000.000 ký tự/tháng" data-amount="25000">
-                <span class="lang-only-vi">Đăng Ký Gói Thường (25.000đ)</span>
-                <span class="lang-only-global hidden">Get Basic Creator ($1.99/mo)</span>
+              <button class="btn-buy-plan w-full py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-extrabold rounded-2xl text-xs transition shadow-lg shadow-cyan-500/25 cursor-pointer" data-plan-id="basic" data-plan="Gói Thường - 1.000.000 ký tự • 25p dịch/tháng" data-amount="35000">
+                <span class="lang-only-vi">Đăng Ký Gói Thường (35.000đ)</span>
+                <span class="lang-only-global hidden">Get Basic Creator ($2.49/mo)</span>
               </button>
             </div>
 
-            <!-- Plan 3: Gói Phổ Thông (10.000.000 ký tự / 1 tháng - 75.000 VNĐ / $4.99) -->
+            <!-- Plan 3: Gói Phổ Thông (75.000 VNĐ — 10.000.000 ký tự/tháng • Dịch Audio tối đa 100 phút/tháng) -->
             <div class="pricing-card-base pricing-popular-card xl:col-span-2 p-6 rounded-3xl flex flex-col justify-between gap-5 relative">
               <div class="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-gradient-to-r from-purple-500 via-fuchsia-500 to-indigo-500 text-white text-[10px] font-black px-3.5 py-1 rounded-full uppercase tracking-wider shadow-lg whitespace-nowrap">
                 <span class="lang-only-vi">🔥 Phổ Biến Nhất</span>
@@ -1890,33 +1943,33 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
                   <span class="plan-currency-unit text-xs font-semibold text-slate-300">VNĐ / 1 tháng</span>
                 </div>
                 <div class="mt-2 inline-block px-2.5 py-1 rounded-lg bg-purple-500/25 border border-purple-400/40 text-[11px] font-bold text-purple-100">
-                  <span class="lang-only-vi">🚀 10.000.000 ký tự / 1 tháng</span>
-                  <span class="lang-only-global hidden">🚀 10,000,000 characters / month</span>
+                  <span class="lang-only-vi">🚀 10.000.000 ký tự • Dịch 100 phút/tháng</span>
+                  <span class="lang-only-global hidden">🚀 10,000,000 chars • 100 min dubbing/mo</span>
                 </div>
                 <p class="text-xs text-slate-300 mt-2.5">
                   <span class="lang-only-vi">Chuẩn vàng cho người xây kênh Review Phim, Kể Chuyện Đêm Khuya mỗi ngày.</span>
                   <span class="lang-only-global hidden">Best choice for daily Faceless YouTube, Movie Recap & Storytelling channels.</span>
                 </p>
                 <ul class="lang-only-vi text-xs text-slate-100 space-y-2.5 mt-4 pt-4 border-t border-white/15">
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span><b>10.000.000</b> ký tự / 1 tháng</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span>Trọn bộ 1.177 giọng • 110 Quốc gia</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span>Hội thoại đa giọng & tách Stem CapCut</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span>Tự động băm & gộp truyện dài &gt;70.000 từ</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span><b>10.000.000</b> ký tự / tháng</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span>Dịch audio / video tối đa <b>100 phút / tháng</b></span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span>Nhân bản giọng cá nhân 48kHz & Hội thoại đa giọng</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span>Trọn bộ 1.055+ giọng • 110 Quốc gia • CapCut Stem</span></li>
                 </ul>
                 <ul class="lang-only-global hidden text-xs text-slate-100 space-y-2.5 mt-4 pt-4 border-t border-white/15">
                   <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span><b>10,000,000</b> characters / month</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span>All 1,177 Voices • 110 Countries • 142 Languages</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span>Multi-Speaker Dialogue & CapCut Synced Stems</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span>Auto-split & merge 70,000+ word Audiobooks</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span>Audio / Video dubbing up to <b>100 min / month</b></span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span>48kHz Voice Cloning & Multi-Speaker Dialogue</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-purple-300"></i> <span>All 1,055+ Voices • 110 Countries • CapCut Stems</span></li>
                 </ul>
               </div>
-              <button class="btn-buy-plan btn-aurora-primary w-full py-3 text-white font-extrabold rounded-2xl text-xs cursor-pointer" data-plan="Gói Phổ Thông - 10.000.000 ký tự/tháng" data-amount="75000">
+              <button class="btn-buy-plan btn-aurora-primary w-full py-3 text-white font-extrabold rounded-2xl text-xs cursor-pointer" data-plan-id="standard" data-plan="Gói Phổ Thông - 10.000.000 ký tự • 100p dịch/tháng" data-amount="75000">
                 <span class="lang-only-vi">Kích Hoạt Gói Phổ Thông (75.000đ)</span>
                 <span class="lang-only-global hidden">Get Standard Pro ($4.99/mo)</span>
               </button>
             </div>
 
-            <!-- Plan 4: Gói VIP (100.000.000 ký tự / 1 tháng - 150.000 VNĐ / $9.99) -->
+            <!-- Plan 4: Gói VIP (150.000 VNĐ — 50.000.000 ký tự/tháng • Dịch Audio 500 phút/tháng) -->
             <div class="pricing-card-base xl:col-span-3 p-6 lg:p-7 rounded-3xl bg-gradient-to-br from-indigo-950/60 via-[#0b1022] to-[#090d1a] border border-indigo-400/55 hover:border-indigo-300 flex flex-col justify-between gap-5 relative">
               <div>
                 <div class="flex items-center justify-between">
@@ -1930,33 +1983,33 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
                   <span class="plan-currency-unit text-xs font-semibold text-slate-400">VNĐ / 1 tháng</span>
                 </div>
                 <div class="mt-2 inline-block px-3 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/40 text-xs font-bold text-indigo-200">
-                  <span class="lang-only-vi">💎 100.000.000 ký tự / 1 tháng</span>
-                  <span class="lang-only-global hidden">💎 100,000,000 characters / month</span>
+                  <span class="lang-only-vi">💎 50.000.000 ký tự • Dịch 500 phút/tháng</span>
+                  <span class="lang-only-global hidden">💎 50,000,000 chars • 500 min dubbing/mo</span>
                 </div>
                 <p class="text-xs text-slate-300 mt-2.5">
-                  <span class="lang-only-vi">Sức mạnh khổng lồ cho hệ thống đa kênh Audiobook Tiên Hiệp, Ngôn Tình dài tập.</span>
-                  <span class="lang-only-global hidden">Massive capacity for multi-channel Audiobook networks & dubbing studios.</span>
+                  <span class="lang-only-vi">Sức mạnh lớn cho hệ thống đa kênh Review Phim dài tập & Audiobook chuyên nghiệp.</span>
+                  <span class="lang-only-global hidden">Massive capacity for multi-channel Audiobook networks & movie dubbing studios.</span>
                 </p>
                 <ul class="lang-only-vi text-xs text-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-4 pt-4 border-t border-white/10">
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span><b>100.000.000</b> ký tự / 1 tháng</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Hàng đợi hàng loạt File Word tự động</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span><b>50.000.000</b> ký tự / tháng</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Dịch audio / video <b>500 phút / tháng</b></span></li>
                   <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Nhân bản giọng cá nhân khóa Két sắt 48kHz</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Luồng kết xuất ưu tiên tốc độ cao</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Hàng đợi File Word & xuất ưu tiên tốc độ cao</span></li>
                 </ul>
                 <ul class="lang-only-global hidden text-xs text-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-4 pt-4 border-t border-white/10">
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span><b>100,000,000</b> characters / month</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Automated Multi-File .docx Batch Queue</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span><b>50,000,000</b> characters / month</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Audio / Video dubbing <b>500 min / month</b></span></li>
                   <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>48kHz Private Encrypted Voice Cloning</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>High-priority turbo synthesis lane</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-emerald-400"></i> <span>Batch .docx Queue & High-priority rendering</span></li>
                 </ul>
               </div>
-              <button class="btn-buy-plan w-full py-3.5 bg-gradient-to-r from-indigo-500 via-purple-600 to-indigo-500 hover:from-indigo-400 hover:to-purple-500 text-white font-extrabold rounded-2xl text-xs transition shadow-xl shadow-indigo-500/25 cursor-pointer" data-plan="Gói VIP - 100.000.000 ký tự/tháng" data-amount="150000">
+              <button class="btn-buy-plan w-full py-3.5 bg-gradient-to-r from-indigo-500 via-purple-600 to-indigo-500 hover:from-indigo-400 hover:to-purple-500 text-white font-extrabold rounded-2xl text-xs transition shadow-xl shadow-indigo-500/25 cursor-pointer" data-plan-id="vip" data-plan="Gói VIP - 50.000.000 ký tự • 500p dịch/tháng" data-amount="150000">
                 <span class="lang-only-vi">Đăng Ký Gói VIP (150.000đ)</span>
                 <span class="lang-only-global hidden">Get VIP Studio ($9.99/mo)</span>
               </button>
             </div>
 
-            <!-- Plan 5: Gói Không Giới Hạn (299.000 VNĐ / $19.99 / 1 tháng) -->
+            <!-- Plan 5: Gói Không Giới Hạn (300.000 VNĐ / $19.99 / 1 tháng) -->
             <div class="pricing-card-base pricing-crown-card xl:col-span-3 p-6 lg:p-7 rounded-3xl flex flex-col justify-between gap-5 relative">
               <div class="absolute -top-3.5 right-6 bg-gradient-to-r from-amber-300 via-amber-400 to-orange-500 text-slate-950 text-[10px] font-black px-3.5 py-1 rounded-full uppercase tracking-wider shadow-lg">
                 👑 Flagship Unlimited
@@ -1969,12 +2022,12 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
                   <span class="text-[10px] bg-amber-500/20 text-amber-200 border border-amber-400/40 px-3 py-0.5 rounded-full font-bold">Enterprise Studio</span>
                 </div>
                 <div class="mt-3 flex flex-wrap items-baseline gap-1.5">
-                  <span id="planPriceUnlimited" class="text-3xl sm:text-4xl font-black font-display text-gradient-amber">299.000</span>
+                  <span id="planPriceUnlimited" class="text-3xl sm:text-4xl font-black font-display text-gradient-amber">300.000</span>
                   <span class="plan-currency-unit text-xs font-semibold text-slate-300">VNĐ / 1 tháng</span>
                 </div>
                 <div class="mt-2 inline-block px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-400/45 text-xs font-extrabold text-amber-200">
-                  <span class="lang-only-vi">♾️ Không giới hạn ký tự suốt 1 tháng</span>
-                  <span class="lang-only-global hidden">♾️ Unlimited characters all month</span>
+                  <span class="lang-only-vi">♾️ Không giới hạn mọi tính năng suốt 1 tháng</span>
+                  <span class="lang-only-global hidden">♾️ Unlimited characters, dubbing & cloning</span>
                 </div>
                 <p class="text-xs text-slate-200/90 mt-2.5">
                   <span class="lang-only-vi">Đỉnh cao tự do sản xuất công nghiệp cho Team Media & Hệ thống hàng chục kênh lớn.</span>
@@ -1982,20 +2035,20 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
                 </p>
                 <ul class="lang-only-vi text-xs text-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-4 pt-4 border-t border-amber-400/20">
                   <li class="flex items-center gap-2"><i class="fa-solid fa-infinity text-amber-400"></i> <span><b>Không giới hạn ký tự</b> suốt 1 tháng</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-amber-300"></i> <span>Full tính năng VIP, Đa giọng & 110 Nước</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-amber-300"></i> <span>Không giới hạn Batch Word & Nhân bản giọng</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-infinity text-amber-400"></i> <span><b>Không giới hạn phút dịch</b> Audio & Video</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-amber-300"></i> <span>Không giới hạn Nhân bản giọng & Batch Word</span></li>
                   <li class="flex items-center gap-2"><i class="fa-solid fa-check text-amber-300"></i> <span>Hỗ trợ kỹ thuật VIP 1-1 ưu tiên 24/7</span></li>
                 </ul>
                 <ul class="lang-only-global hidden text-xs text-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-4 pt-4 border-t border-amber-400/20">
                   <li class="flex items-center gap-2"><i class="fa-solid fa-infinity text-amber-400"></i> <span><b>Unlimited characters</b> for 30 days</span></li>
-                  <li class="flex items-center gap-2"><i class="fa-solid fa-check text-amber-300"></i> <span>All VIP features, CapCut Stems & 110 Countries</span></li>
+                  <li class="flex items-center gap-2"><i class="fa-solid fa-infinity text-amber-400"></i> <span><b>Unlimited Audio & Video</b> dubbing minutes</span></li>
                   <li class="flex items-center gap-2"><i class="fa-solid fa-check text-amber-300"></i> <span>Unlimited .docx Batch Queue & Voice Clones</span></li>
                   <li class="flex items-center gap-2"><i class="fa-solid fa-check text-amber-300"></i> <span>24/7 Priority 1-on-1 VIP Support</span></li>
                 </ul>
               </div>
-              <button class="btn-buy-plan btn-gold-imperial w-full py-3.5 text-slate-950 font-black rounded-2xl text-xs cursor-pointer" data-plan="Gói Không Giới Hạn 1 Tháng" data-amount="299000">
+              <button class="btn-buy-plan btn-gold-imperial w-full py-3.5 text-slate-950 font-black rounded-2xl text-xs cursor-pointer" data-plan-id="unlimited" data-plan="Gói Không Giới Hạn - 300.000đ/tháng" data-amount="300000">
                 <i class="fa-solid fa-crown mr-1"></i>
-                <span class="lang-only-vi">Mua Gói Không Giới Hạn (299.000đ)</span>
+                <span class="lang-only-vi">Mua Gói Không Giới Hạn (300.000đ)</span>
                 <span class="lang-only-global hidden">Get Unlimited Enterprise ($19.99/mo)</span>
               </button>
             </div>
@@ -2339,11 +2392,11 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
               <div class="md:col-span-3">
                 <label class="text-[11px] font-bold text-slate-300 block mb-1">Chọn gói cước cấp cho khách</label>
                 <select id="admPlanSelect" class="w-full bg-[#050811] border border-emerald-400/40 rounded-xl px-3 py-2.5 text-xs text-emerald-200 font-bold focus:outline-none cursor-pointer">
-                  <option value="basic">Gói Thường — 1.000.000 ký tự (25.000đ)</option>
-                  <option value="standard" selected>Gói Phổ Thông — 10.000.000 ký tự (75.000đ)</option>
-                  <option value="vip">Gói VIP — 100.000.000 ký tự (150.000đ)</option>
-                  <option value="unlimited">Gói Không Giới Hạn — ♾️ (299.000đ)</option>
-                  <option value="free">Gói Dùng Thử — 100.000 ký tự (0đ)</option>
+                  <option value="basic">Gói Thường — 1M ký tự • 25p dịch • Clone (35.000đ)</option>
+                  <option value="standard" selected>Gói Phổ Thông — 10M ký tự • 100p dịch • Clone (75.000đ)</option>
+                  <option value="vip">Gói VIP — 50M ký tự • 500p dịch • Clone (150.000đ)</option>
+                  <option value="unlimited">Gói Không Giới Hạn — ♾️ Full (300.000đ)</option>
+                  <option value="free">Gói Miễn Phí — 100k ký tự • 5p dịch • Không clone (0đ)</option>
                 </select>
               </div>
               <div class="md:col-span-2">
@@ -2688,12 +2741,12 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
         </div>
 
         <div class="bg-white p-3 rounded-2xl flex flex-col items-center justify-center shadow-2xl mx-auto ring-4 ring-purple-500/20">
-          <img id="vietqrImage" src="https://img.vietqr.io/image/MB-0000000000-compact2.png?amount=25000&addInfo=VVDON000000&accountName=VOXLY%20STUDIO" alt="Mã VietQR" class="w-48 h-48 object-contain rounded-lg">
+          <img id="vietqrImage" src="https://img.vietqr.io/image/MB-0000000000-compact2.png?amount=35000&addInfo=VVDON000000&accountName=VOXLY%20STUDIO" alt="Mã VietQR" class="w-48 h-48 object-contain rounded-lg">
         </div>
 
         <div class="p-3 rounded-2xl bg-[#050811]/95 border border-white/10 text-xs flex flex-col gap-1.5">
-          <div class="flex justify-between items-center"><span class="text-slate-400">Gói đăng ký:</span> <b id="vietqrPlanName" class="text-purple-200 text-right">VIP Tháng</b></div>
-          <div class="flex justify-between items-center"><span class="text-slate-400">Số tiền chuyển:</span> <b id="vietqrAmount" class="text-amber-300 font-mono text-sm">25.000 VNĐ</b></div>
+          <div class="flex justify-between items-center"><span class="text-slate-400">Gói đăng ký:</span> <b id="vietqrPlanName" class="text-purple-200 text-right">Gói Thường</b></div>
+          <div class="flex justify-between items-center"><span class="text-slate-400">Số tiền chuyển:</span> <b id="vietqrAmount" class="text-amber-300 font-mono text-sm">35.000 VNĐ</b></div>
           <div class="flex justify-between items-center"><span class="text-slate-400">Nội dung CK bắt buộc:</span> <b id="vietqrMemo" class="text-emerald-300 font-mono bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/25">VVDON888888</b></div>
         </div>
 
@@ -2880,14 +2933,14 @@ B: [cười] Đúng vậy Huyền... thời gian trôi nhanh thật đấy!"
   <!-- Mammoth.js for Word (.docx) document parsing -->
   <script src="/mammoth.browser.min.js"></script>
   <!-- Quota Manager, Generation Timer & 8-Language Global i18n -->
-  <script src="quota_and_i18n.js?v=11.2"></script>
+  <script src="quota_and_i18n.js?v=11.3"></script>
   <!-- Main Studio Engine Logic -->
-  <script src="app.js?v=11.2"></script>
+  <script src="app.js?v=11.3"></script>
   <!-- Pro Studio Extensions (Private Vault, 110 Countries, Multi-Speaker Stem Studio, VietQR) -->
-  <script src="studio_pro.js?v=11.2"></script>
+  <script src="studio_pro.js?v=11.3"></script>
   <!-- Multilingual Audio & Video AI Narration Studio (MP3 / MP4 / YouTube / Douyin) -->
-  <script src="dubbing_studio.js?v=11.2"></script>
+  <script src="dubbing_studio.js?v=11.3"></script>
   <!-- Option 2 License Key, HWID Lock, Real Order/Bank Checkout & Owner Admin Console -->
-  <script src="license_client_ui.js?v=11.2"></script>
+  <script src="license_client_ui.js?v=11.3"></script>
 </body>
 </html>
